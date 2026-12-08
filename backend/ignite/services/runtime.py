@@ -217,6 +217,17 @@ class Runtime:
             misfire_grace_time=60,
         )
 
+        # Watches: wake one early cycle for a symbol whose watched level the
+        # price crossed (agent/watch.py).
+        self.scheduler.add_job(
+            self._watch_job,
+            IntervalTrigger(seconds=config.position_check_interval_sec, timezone="UTC"),
+            id="watches",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=60,
+        )
+
         # Draft expiry job (every 60s)
         self.scheduler.add_job(
             self._expire_stale_drafts,
@@ -284,6 +295,33 @@ class Runtime:
         finally:
             self._cycle_running = False
             self._cycle_lock.release()
+
+    def _watch_job(self) -> None:
+        """Wake a cycle for crossed watches. Watches lapse when entries close."""
+        from backend.ignite.agent import watch as watches
+
+        try:
+            config = self.config()
+            if not watches.watches(self):
+                return
+            if not session_state(self.now_utc(), config).entries_open:
+                watches.clear_all(self)
+                return
+            if not config.enabled or self.kill_switch():
+                return  # kept: it may still fire once the desk is back on
+            fired = watches.due(self, self.now_utc())
+            if not fired or not self._cycle_lock.acquire(blocking=False):
+                return
+            try:
+                for symbol, _ in fired:
+                    watches.pop(self, symbol)
+                from backend.ignite.agent.engine import AgentEngine
+
+                AgentEngine(self, config).run_cycle(wakes=dict(fired))
+            finally:
+                self._cycle_lock.release()
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger("ignite.runtime").exception("Watch check failed: %s", exc)
 
     def _manage_positions_job(self) -> None:
         """Wrapper for position management with lock."""

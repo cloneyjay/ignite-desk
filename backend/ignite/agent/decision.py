@@ -40,6 +40,16 @@ class Links(BaseModel):
     decision_id: str
 
 
+class Watch(BaseModel):
+    """Wake me early: price levels to watch until this symbol's next decision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    above: float | None = None
+    below: float | None = None
+    note: str = ""
+
+
 class Decision(BaseModel):
     """Structured trading decision from the agent."""
 
@@ -57,6 +67,7 @@ class Decision(BaseModel):
     expected_rr: float
     invalidate_if: list[str]
     links: Links
+    watch: Watch | None = None
 
 
 @dataclass(frozen=True)

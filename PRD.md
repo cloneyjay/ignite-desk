@@ -61,6 +61,8 @@ These are the rules an agent must not break while "improving" the code. If a tas
 - One tool registry, one permission gate, one execution path shared by chat and the scheduler.
 - A user message and a scheduler tick both route through `LLMHarness`.
 - In `observe`/`prepare` modes the scheduled cycle runs the LLM in shadow: decisions are journaled and never executed.
+- The agent can ask to be woken: a cycle decision may leave a price watch (above/below + note) on its symbol; when the price crosses, one early cycle runs for that symbol under every guard. A watch never trades, fires once, is replaced by the next decision and lapses when the entry window closes.
+  *Status:* watches done. Open (Phase 3): a persistent day plan, reports to the operator (channel undecided: Invariant 8 limits outbound calls), reflection.
 
 **Non-goals:** multi-user or multi-tenant support; public exposure of the API.
 

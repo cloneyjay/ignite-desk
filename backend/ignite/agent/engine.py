@@ -25,6 +25,7 @@ from backend.ignite.agent.config import AgentConfig
 from backend.ignite.agent.decision import Decision
 from backend.ignite.agent.evaluation import harness_fingerprint
 from backend.ignite.agent.orchestrator import SYSTEM_PROMPT, Orchestrator
+from backend.ignite.agent import watch as watches
 from backend.ignite.services.execution import (
     ExecutionError,
     execute_draft_autonomous,
@@ -218,8 +219,11 @@ class AgentEngine:
         self.rt = rt
         self.config = config
 
-    def run_cycle(self) -> "CycleResult":
-        """Run one analysis cycle across all watchlist symbols."""
+    def run_cycle(self, wakes: dict[str, str] | None = None) -> "CycleResult":
+        """Run one analysis cycle across all watchlist symbols.
+
+        ``wakes`` (symbol -> reason) runs only the symbols a watch woke.
+        """
         started_at = datetime.now(timezone.utc).isoformat()
         cycle_id = uuid.uuid4().hex
 
@@ -248,9 +252,12 @@ class AgentEngine:
             )
 
         decisions: list[SymbolDecision] = []
-        for symbol in self._get_symbols():
+        wakes = wakes or {}
+        for symbol in list(wakes) or self._get_symbols():
             try:
-                decisions.append(self.analyse_symbol(symbol, self.config.timeframe))
+                decisions.append(
+                    self.analyse_symbol(symbol, self.config.timeframe, wakes.get(symbol))
+                )
             except Exception as exc:  # noqa: BLE001
                 decisions.append(
                     SymbolDecision(
@@ -286,11 +293,13 @@ class AgentEngine:
             symbol_decisions=decisions,
         )
 
-    def analyse_symbol(self, symbol: str, timeframe: str) -> "SymbolDecision":
+    def analyse_symbol(
+        self, symbol: str, timeframe: str, wake: str | None = None
+    ) -> "SymbolDecision":
         """Ask the LLM for a decision on one symbol, journal it, execute if allowed."""
         orchestrator = Orchestrator(self.rt)
         # The cycle's symbol is the broker's exact name; the journal keys on it.
-        decision = orchestrator.run_cycle(symbol, timeframe).model_copy(
+        decision = orchestrator.run_cycle(symbol, timeframe, wake).model_copy(
             update={"symbol": symbol, "timeframe": timeframe}
         )
         meta = orchestrator.last_run
@@ -316,6 +325,16 @@ class AgentEngine:
         executed, execution_error, p_up, edge_atr = act_on_decision(
             self.rt, decision, meta=meta, source="cycle"
         )
+        # Every decision replaces the symbol's watch (none clears it).
+        try:
+            dropped = watches.set_watch(self.rt, symbol, decision.watch, self.rt.now_utc())
+        except Exception as exc:  # noqa: BLE001 - a watch is a convenience, never a blocker
+            dropped = f"watch not set: {exc}"
+        if dropped:
+            self.rt.store.append_agent_event(
+                "watch.dropped", severity="warning", symbol=symbol,
+                decision_id=decision.links.decision_id, payload={"reason": dropped},
+            )
         is_entry = decision.action in ("LONG", "SHORT")
 
         return SymbolDecision(

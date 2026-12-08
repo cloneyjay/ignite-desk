@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from backend.ignite.agent import watch as watches
 from backend.ignite.agent.chat_agent import UnifiedChatAgent
 from backend.ignite.agent.config import AgentConfig, AgentConfigPatch, ConfigError
 from backend.ignite.agent.runner import AgentError, AgentOutput, run_skill
@@ -417,6 +418,7 @@ def agent_status(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
         # The ledger's own numbers: what the gateway blocks on.
         "daily_loss_limit_usd": pnl.loss_limit_usd,
         "daily_loss_blocked": pnl.blocked,
+        "watches": watches.watches(rt),
         "session": session_state(now, config).as_dict(),
     }
 

@@ -449,6 +449,8 @@ export interface AgentStatus {
   daily_loss_limit: number;
   daily_loss_limit_usd: number;
   daily_loss_blocked: boolean;
+  /** Price levels the agent asked to be woken at, by symbol. */
+  watches: Record<string, { above: number | null; below: number | null; note: string; set_at: string }>;
 }
 
 export interface AgentRisk {

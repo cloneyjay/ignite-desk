@@ -57,13 +57,14 @@ box(45, 160, 220, 60, ["Chat"])
 box(45, 235, 220, 90, ["Agent workbench", "journal · positions", "evaluation panel"])
 box(45, 340, 220, 95, ["Execution dialog", "draft → confirm", "→ token"])
 box(30, 480, 250, 90, ["FastAPI · REST + SSE", "bound to 127.0.0.1"])
-group(30, 610, 250, 570, "Scheduler · New York time")
+group(30, 610, 250, 640, "Scheduler · New York time")
 box(45, 650, 220, 85, ["Cycle", "session open + every N min", "skipped when idle"], "sched")
 box(45, 745, 220, 85, ["Position manager · 60 s", "sync · trail · exits", "record_close (P/L, R)"], "sched")
 box(45, 840, 220, 85, ["Session flatten · 60 s", "flat from 16:30 NY", "ignores kill switch"], "guard")
 box(45, 935, 220, 65, ["Daily evaluation", "17:30 NY"], "sched")
 box(45, 1010, 220, 55, ["Draft expiry · 60 s"], "sched")
-box(45, 1075, 220, 90, ["Phase 3", "day plan · watches", "wake-ups · reports"], "planned")
+box(45, 1075, 220, 85, ["Watches · 60 s", "crossed level wakes", "one early cycle"], "sched")
+box(45, 1175, 220, 60, ["Phase 3: day plan", "reports · reflection"], "planned")
 
 # ---------------------------------------------------------------- column B
 group(330, 140, 430, 600, "One brain · LLMHarness")
@@ -71,7 +72,7 @@ box(345, 180, 400, 95, ["AgentEngine → Orchestrator", "scheduled cycle · sess
 box(345, 295, 400, 60, ["UnifiedChatAgent (chat turns)", "enters only via trade_decide"], "brain")
 box(345, 405, 250, 120, ["LLMHarness", "tool loop", "step / tool / time budgets"], "brain")
 box(615, 405, 130, 120, ["LLM provider", "chain", "OpenAI-", "compatible"], "ext")
-box(345, 580, 400, 140, ["Decision · strict JSON schema", "cycle answer or chat trade_decide", "LONG · SHORT · NO_TRADE · WAIT · CLOSE", "thesis · evidence · lots · SL · TP"], "brain")
+box(345, 580, 400, 140, ["Decision · strict JSON schema", "cycle answer or chat trade_decide", "LONG · SHORT · NO_TRADE · WAIT · CLOSE", "thesis · evidence · lots · SL · TP", "watch: wake me above / below"], "brain")
 
 # ---------------------------------------------------------------- column C
 group(815, 140, 470, 690, "Tool layer")
@@ -80,7 +81,7 @@ box(850, 305, 420, 165, ["Read tools", "account · positions · quote · bars", 
 box(850, 490, 420, 85, ["Prepare tools", "forecast_run · analysis_run (Kronos)", "draft_create · draft_evaluate · risk_evaluate"])
 box(850, 595, 420, 95, ["Execute tools", "modify · close", "no entry tool: entries are decisions"])
 box(850, 705, 420, 60, ["plan_replay (odds) · setup_check (closed bars)"])
-box(850, 775, 420, 45, ["next: pending orders · MCP capability import"], "planned")
+box(850, 775, 420, 45, ["next: pending orders (awaiting approval)"], "planned")
 
 # ---------------------------------------------------------------- column D
 group(1320, 140, 530, 720, "Single execution path")
@@ -131,6 +132,8 @@ arrow([(155, 90), (155, 120)], "brain")
 arrow([(155, 450), (155, 480)], "brain", both=True)
 arrow([(280, 525), (318, 525), (318, 325), (345, 325)], "brain")
 arrow([(265, 692), (300, 692), (300, 227), (345, 227)], "sched", "tick", (304, 640))
+# a crossed watch joins the same tick (one early cycle)
+out.append('<polyline points="265,1117 306,1117 306,692 300,692" fill="none" stroke="#475569" stroke-width="2.2" stroke-dasharray="6 4"/>')
 arrow([(470, 355), (470, 405)], "brain")
 arrow([(745, 227), (765, 227), (765, 385), (560, 385), (560, 405)], "brain")
 arrow([(595, 465), (615, 465)], "brain", both=True)

@@ -38,7 +38,11 @@ export default function AgentPanel() {
     statusText = "Loading";
     statusTone = "neutral";
   } else if (enabled) {
-    if (isConnected) {
+    if (health.data?.kill_switch) {
+      // Cycles run but every one is blocked: say so, not "running".
+      statusText = "Halted · kill switch";
+      statusTone = "warn";
+    } else if (isConnected) {
       statusText = `Running · ${executionMode}`;
       statusTone = "long";
     } else {
@@ -60,6 +64,15 @@ export default function AgentPanel() {
         <MetricTile label="Positions" value={positions.toString()} />
         <MetricTile label="P&L" value={pnlDisplay} tone={pnlTone} />
       </div>
+
+      {Object.entries(status.data?.watches ?? {}).map(([symbol, w]) => (
+        <p key={symbol} className="font-mono text-[10.5px] text-fog">
+          Watching {symbol}
+          {w.above !== null ? ` above ${w.above}` : ""}
+          {w.below !== null ? ` below ${w.below}` : ""}
+          {w.note ? ` · ${w.note}` : ""}
+        </p>
+      ))}
 
       <Button
         variant={enabled ? "danger-outline" : "primary"}

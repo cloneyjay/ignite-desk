@@ -206,6 +206,8 @@ Results go to `spikes/kronos_latency/results.md`.
 - [x] Day-trading session guard (New York time, flat before the rollover) and entry floors
 - [x] Plan replay (odds before entry, required for autonomous entries) and setup checks on closed bars
 - [x] Chat entries share the cycle's path (`trade_decide`: journaled decision, draft match, plan replay required)
-- [ ] MCP capability layer (pending orders expiring at flat-by, capability import)
-- [ ] Autonomous loop: persistent day plan, self-scheduled wake-ups, operator reports
+- [x] Capability layer: fixed tool allowlist over MCP (raw MCP tools never reach the LLM)
+- [ ] Pending orders expiring at flat-by (awaiting operator approval: a new order type on the account)
+- [x] Watches: the agent leaves a price level; crossing it wakes one early cycle under every guard
+- [ ] Autonomous loop: persistent day plan, operator reports, reflection
 - [ ] P5 multi-symbol

@@ -24,6 +24,7 @@ from backend.ignite.agent.decision import (
 )
 from backend.ignite.agent.evaluation import compact_feedback
 from backend.ignite.agent.llm_harness import HarnessResult, LLMHarness
+from backend.ignite.agent import watch as watches
 from backend.ignite.services.runtime import Runtime
 from backend.ignite.services.session_clock import session_line
 
@@ -60,12 +61,19 @@ inside them.
 - Review your recent decisions in the user message and do not repeat a decision \
 that just failed without a new reason.
 
+Watch: when you stand aside waiting for a level, set "watch" with the price \
+"above" and/or "below" that would change your mind and a short note of your plan. \
+You are woken once, early, when the price crosses it; your next decision on the \
+symbol replaces it (omit or null clears it). It lapses when the entry window closes. \
+A watch never trades: the woken cycle decides again under every rule.
+
 Final response: ONLY a JSON object, no prose, matching the Decision schema exactly:
 {"symbol": str, "timeframe": str, "action": "LONG|SHORT|NO_TRADE|WAIT|MONITOR|CLOSE|MODIFY", \
 "conviction": 0..1, "thesis": str, "evidence": [str], "failed_conditions": [str], \
 "entry": {"type": "market|limit", "price": float}, "risk": {"lots": float, "sl": float, \
 "tp": float}, "expected_rr": float, "invalidate_if": [str], \
-"links": {"analysis_id": str|null, "draft_id": str|null, "decision_id": str}}
+"links": {"analysis_id": str|null, "draft_id": str|null, "decision_id": str}, \
+"watch": {"above": float|null, "below": float|null, "note": str}|null}
 Use the decision_id given in the user message."""
 
 
@@ -98,11 +106,14 @@ class Orchestrator:
         # Provider/model/tools of the last cycle, for the decision journal.
         self.last_run: dict[str, Any] = {}
 
-    def run_cycle(self, symbol: str, timeframe: str) -> Decision:
+    def run_cycle(self, symbol: str, timeframe: str, wake: str | None = None) -> Decision:
+        """``wake`` says why this cycle runs early (a watch the price crossed)."""
         decision_id = uuid.uuid4().hex
         tools = self._tools()
 
-        system_prompt, user_message = self._build_context_pack(symbol, timeframe, decision_id)
+        system_prompt, user_message = self._build_context_pack(
+            symbol, timeframe, decision_id, wake
+        )
 
         def execute(name: str, args: dict[str, Any]) -> dict[str, Any]:
             return self._execute_tool(name, args, decision_id)
@@ -305,7 +316,7 @@ class Orchestrator:
     # ------------------------------------------------------------------ context
 
     def _build_context_pack(
-        self, symbol: str, timeframe: str, decision_id: str
+        self, symbol: str, timeframe: str, decision_id: str, wake: str | None = None
     ) -> tuple[str, dict[str, str]]:
         """Build the system prompt and user message for the LLM.
 
@@ -313,12 +324,20 @@ class Orchestrator:
         system prompt so there is no duplication.
         """
         system_prompt = SYSTEM_PROMPT
+        if wake:
+            watch_line = f"Woken early by your watch: {wake}."
+        else:
+            watch_line = (
+                "Your watch on this symbol: "
+                f"{watches.describe(watches.watches(self.rt).get(symbol))}."
+            )
         user_message = {
             "role": "user",
             "content": (
                 f"Analyze {symbol} on {timeframe} and produce a trading decision.\n"
                 f"decision_id: {decision_id}\n"
-                f"{self._session_line()}\n\n"
+                f"{self._session_line()}\n"
+                f"{watch_line}\n\n"
                 f"{self._recent_journal(symbol, timeframe)}\n\n"
                 f"{compact_feedback(self.rt)}"
             ),
