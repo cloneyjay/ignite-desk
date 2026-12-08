@@ -280,21 +280,27 @@ class Store:
         sl: float | None = None,
         tp: float | None = None,
         comment: str | None = None,
+        *,
+        draft_id: str | None = None,
+        requested_price: float | None = None,
     ) -> bool:
         """Claim an idempotency key. False means this decision already ran."""
         try:
             self._conn.execute(
                 """
                 INSERT INTO orders
-                    (id, created_at, symbol, side, lots, sl, tp, state, comment)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                    (id, draft_id, created_at, symbol, side, lots,
+                     requested_price, sl, tp, state, comment)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     decision_id,
+                    draft_id,
                     utc_now(),
                     symbol,
                     side,
                     lots,
+                    requested_price,
                     sl,
                     tp,
                     "sending",
@@ -891,8 +897,9 @@ class Store:
                 managed_by_agent, trail_sl, scale_in_count, scale_out_count,
                 max_favourable_atr, max_adverse_atr, last_managed_at,
                 closed_at, close_reason, realised_pnl, r_multiple,
-                last_synced_at, broker_snapshot_json, status, decision_id
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                last_synced_at, broker_snapshot_json, status, decision_id,
+                initial_sl, initial_risk_usd
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(ticket) DO UPDATE SET
                 symbol=excluded.symbol,
                 side=excluded.side,
@@ -914,7 +921,12 @@ class Store:
                 last_synced_at=excluded.last_synced_at,
                 broker_snapshot_json=excluded.broker_snapshot_json,
                 status=excluded.status,
-                decision_id=COALESCE(excluded.decision_id, agent_positions.decision_id)
+                decision_id=COALESCE(excluded.decision_id, agent_positions.decision_id),
+                -- Initial risk is fixed at first sight: trailing moves sl later.
+                initial_sl=COALESCE(agent_positions.initial_sl, excluded.initial_sl),
+                initial_risk_usd=COALESCE(
+                    agent_positions.initial_risk_usd, excluded.initial_risk_usd
+                )
             """,
             (
                 pos["ticket"],
@@ -940,6 +952,8 @@ class Store:
                 pos.get("broker_snapshot_json"),
                 pos.get("status", "open"),
                 pos.get("decision_id"),
+                pos.get("initial_sl"),
+                pos.get("initial_risk_usd"),
             ),
         )
         self._conn.commit()
@@ -960,11 +974,17 @@ class Store:
     def decision_id_for_ticket(self, ticket: str) -> str | None:
         """Goal 5 linkage: which decision produced this broker position ticket.
 
-        The orders table records ``id`` = decision_id and ``position_id`` =
-        the broker ticket returned on fill (gateway.place).
+        ``gateway.place`` records ``orders.id`` = the decision id for agent
+        entries (the draft id for operator trades) and ``position_id`` = the
+        broker ticket. Only ids that name a journaled decision are returned,
+        so an operator trade never poses as an agent decision.
         """
         row = self._conn.execute(
-            "SELECT id FROM orders WHERE position_id=? ORDER BY created_at DESC LIMIT 1",
+            """
+            SELECT o.id FROM orders o
+            JOIN agent_decisions d ON d.id = o.id
+            WHERE o.position_id=? ORDER BY o.created_at DESC LIMIT 1
+            """,
             (str(ticket),),
         ).fetchone()
         return row["id"] if row else None
@@ -993,7 +1013,14 @@ class Store:
         ).fetchall()
         return [self._agent_decision_row(r) for r in rows]
 
-    def close_agent_position(self, ticket: str, close_reason: str, realised_pnl: float, r_multiple: float) -> None:
+    def close_agent_position(
+        self,
+        ticket: str,
+        close_reason: str,
+        realised_pnl: float | None,
+        r_multiple: float | None,
+    ) -> None:
+        """Mark a position closed. ``None`` P/L or R means unknown, never zero."""
         self._conn.execute(
             """
             UPDATE agent_positions SET

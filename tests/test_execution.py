@@ -48,6 +48,7 @@ def rt(tmp_path):
         timezone="local",
     )
     runtime = Runtime(settings, mcp_client=FakeMCP(), forecast_client=FakeForecast())
+    runtime.seed_symbols()  # the gateway only trades watched symbols
     yield runtime
     runtime.shutdown()
 

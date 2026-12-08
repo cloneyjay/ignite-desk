@@ -10,7 +10,7 @@ import os
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.ignite.analysis.risk import RiskConfig
 
@@ -133,7 +133,8 @@ class AgentConfigPatch(BaseModel):
     enabled: bool | None = None
     operating_mode: OperatingMode | None = None
     execution_mode: ExecutionMode | None = None
-    autonomy_level: int | None = None
+    # 0 read-only, 1 prepare, 2 execute (see ``permission_allowed``).
+    autonomy_level: int | None = Field(default=None, ge=0, le=2)
     policy_path: str | None = None
     symbols: list[str] | None = None
     timeframe: str | None = None

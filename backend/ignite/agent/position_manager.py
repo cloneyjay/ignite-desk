@@ -4,11 +4,62 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, fields
-from datetime import datetime, timezone
-from typing import Literal
+from datetime import datetime, timedelta, timezone
+from typing import Any, Literal
 
 from backend.ignite.agent.config import AgentConfig
 from backend.ignite.services.runtime import Runtime
+
+
+HISTORY_LOOKBACK = timedelta(days=7)
+
+
+def _initial_risk(rt: Runtime, position: dict[str, Any]) -> tuple[float | None, float | None]:
+    """Risk at entry, from the actual fill and the stop it was opened with.
+
+    1R for this position. Unknown (None) when the position has no stop or the
+    symbol spec is unavailable: R is then unknown too, never guessed.
+    """
+    sl = position.get("sl")
+    entry = position.get("price_open")
+    if not sl or not entry:
+        return None, None
+    try:
+        contract = float(rt.spec(position["symbol"]).contract_size)
+    except Exception:  # noqa: BLE001 - unknown spec means unknown risk
+        return float(sl), None
+    risk = abs(float(entry) - float(sl)) * float(position["lots"]) * contract
+    return float(sl), (round(risk, 2) if risk > 0 else None)
+
+
+def record_close(rt: Runtime, ticket: str, reason: str) -> None:
+    """Close the stored position with its real outcome (Goal 5).
+
+    P/L comes from broker deal history; R = net / initial risk. When the
+    trade cannot be found or 1R is unknown, the outcome is recorded as
+    unknown (NULL) so it never counts as a fabricated 0R loss.
+    """
+    from backend.ignite.services.broker import closed_trades
+
+    row = rt.store.agent_position(ticket) or {}
+    net: float | None = None
+    try:
+        now = datetime.now(timezone.utc)
+        trades = closed_trades(
+            rt.mcp, rt.clock(), now - HISTORY_LOOKBACK, now, row.get("symbol")
+        )
+        match = next((t for t in trades if str(t.get("ticket")) == str(ticket)), None)
+        if match is not None:
+            net = float(match["net"])
+    except Exception:  # noqa: BLE001 - history unavailable: outcome unknown
+        net = None
+    initial_risk = row.get("initial_risk_usd")
+    r_multiple = (
+        round(net / float(initial_risk), 4)
+        if net is not None and initial_risk and float(initial_risk) > 0
+        else None
+    )
+    rt.store.close_agent_position(ticket, reason, net, r_multiple)
 
 
 @dataclass
@@ -81,6 +132,7 @@ class PositionManager:
                 continue
             ticket = str(position["ticket"])
             existing = self.rt.store.agent_position(ticket) or {}
+            initial_sl, initial_risk = _initial_risk(self.rt, position)
             self.rt.store.upsert_agent_position(
                 {
                     "ticket": ticket,
@@ -103,13 +155,14 @@ class PositionManager:
                     # sight. First write wins; later syncs preserve it.
                     "decision_id": existing.get("decision_id")
                     or self.rt.store.decision_id_for_ticket(ticket),
+                    # First sight only (the store keeps the first value).
+                    "initial_sl": initial_sl,
+                    "initial_risk_usd": initial_risk,
                 }
             )
         for position in self.rt.store.agent_positions():
             if position["ticket"] not in live_tickets:
-                self.rt.store.close_agent_position(
-                    position["ticket"], "BROKER_CLOSED", 0.0, 0.0
-                )
+                record_close(self.rt, position["ticket"], "BROKER_CLOSED")
 
     def _apply_action(self, action: "PositionAction", pos: "AgentPosition") -> None:
         """Send the action through the gateway — the only management write path.
@@ -133,9 +186,7 @@ class PositionManager:
             if not result.ok:
                 raise RuntimeError(f"{result.code}: {result.detail}")
             if action.type == "CLOSE":
-                self.rt.store.close_agent_position(
-                    action.ticket, action.reason or "AGENT_EXIT", 0.0, 0.0
-                )
+                record_close(self.rt, action.ticket, action.reason or "AGENT_EXIT")
             self.rt.store.audit(
                 "agent",
                 f"position_{action.type.lower()}",

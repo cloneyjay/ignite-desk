@@ -120,12 +120,23 @@ class LLMHarness:
                     "tool_calls": [tc.to_dict() for tc in result.tool_calls],
                 }
             )
+            budget_hit = False
             for tc in result.tool_calls:
-                if self.max_tool_calls is not None:
-                    if len(tool_call_records) >= self.max_tool_calls:
-                        # Budget exhausted: let the model produce a final answer
-                        # from what it has already gathered.
-                        break
+                if (
+                    self.max_tool_calls is not None
+                    and len(tool_call_records) >= self.max_tool_calls
+                ):
+                    # Every requested call needs a reply, or OpenAI-compatible
+                    # providers reject the follow-up request.
+                    budget_hit = True
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc.id,
+                            "content": json.dumps({"error": "tool budget exhausted"}),
+                        }
+                    )
+                    continue
                 try:
                     tool_result = self.execute(tc.name, tc.arguments or {})
                 except Exception as exc:
@@ -145,9 +156,9 @@ class LLMHarness:
                         "content": json.dumps(tool_result, default=str),
                     }
                 )
-            else:
-                continue
-            break
+            if budget_hit:
+                # Let the model produce a final answer from what it gathered.
+                break
 
         # Tool budget or deadline exhausted: ask the model for a final answer
         # from what it already gathered. Still the model, never a template.

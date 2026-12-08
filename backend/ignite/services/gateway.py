@@ -19,6 +19,7 @@ every write goes through this gateway so the guards and audit apply.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -38,6 +39,8 @@ class OrderRequest:
     decision_id: str
     comment: str = "ignite agent"
     order_type: str = "market"
+    draft_id: str | None = None
+    requested_price: float | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,11 @@ class OrderResult:
     position_ticket: str | None = None
     fill_price: float | None = None
     unprotected: bool = False
+    # True once the order may have reached the broker. A False result is a
+    # guard refusal: nothing was sent, the caller may leave its draft as is.
+    attempted: bool = False
+    position: dict[str, Any] | None = None
+    broker_response: Any = None
 
 
 class AgentExecutionGateway:
@@ -56,17 +64,23 @@ class AgentExecutionGateway:
 
     # ---------------------------------------------------------------- validation
 
-    def validate(self, req: OrderRequest) -> OrderResult:
+    def validate(self, req: OrderRequest, autonomous: bool = True) -> OrderResult:
+        """Every desk guard for an entry. Pure check: sends nothing.
+
+        ``autonomous`` adds the autonomy ladder (operating mode, execution
+        mode). It defaults to True so a caller that forgets is held to the
+        stricter rule; only the operator's confirmed UI trade passes False.
+        """
         rt = self._rt
         config = rt.config()
 
         if rt.kill_switch():
             return self._reject(req, "KILL_SWITCH", "kill switch is engaged")
-        if config.operating_mode != "autonomous":
+        if autonomous and config.operating_mode != "autonomous":
             return self._reject(
                 req, "MODE", f"operating mode is {config.operating_mode}"
             )
-        if config.execution_mode == "shadow":
+        if autonomous and config.execution_mode == "shadow":
             return self._reject(req, "SHADOW_MODE", "execution mode is shadow; order not sent")
 
         watched = {row["symbol"] for row in rt.store.list_symbols()}
@@ -135,7 +149,17 @@ class AgentExecutionGateway:
         requested_risk = stop_distance * req.lots * spec.contract_size
         open_risk = rt.ledger.open_risk_usd(positions)
         equity = float((rt.account() or {}).get("equity") or 0.0)
-        if equity > 0 and (open_risk + requested_risk) > equity * config.portfolio_risk_cap_pct:
+        if equity <= 0:
+            # Fail closed: no equity means no way to bound the risk.
+            return self._reject(req, "EQUITY", "account equity unavailable")
+        if requested_risk > equity * config.max_risk_pct + 1e-9:
+            return self._reject(
+                req,
+                "RISK_PCT",
+                f"trade risks {requested_risk:.2f} USD "
+                f"({requested_risk / equity:.2%}), cap {config.max_risk_pct:.2%}",
+            )
+        if (open_risk + requested_risk) > equity * config.portfolio_risk_cap_pct:
             return self._reject(
                 req,
                 "PORTFOLIO_RISK",
@@ -177,12 +201,20 @@ class AgentExecutionGateway:
 
     # ------------------------------------------------------------------- writes
 
-    def place(self, req: OrderRequest) -> OrderResult:
+    def place(self, req: OrderRequest, autonomous: bool = True) -> OrderResult:
+        """Validate, send, bind the fill to its ticket, prove it is protected."""
         rt = self._rt
         with rt.execution_lock:
-            result = self.validate(req)
+            result = self.validate(req, autonomous=autonomous)
             if not result.ok:
                 return result
+
+            # Snapshot before sending, so a send error can be reconciled against
+            # positions that are genuinely new. Unreadable: do not send.
+            try:
+                before = {str(p["ticket"]) for p in rt.positions(req.symbol)}
+            except BrokerError as exc:
+                return self._reject(req, "BROKER", f"cannot read positions: {exc}")
 
             if not rt.store.begin_order(
                 req.decision_id,
@@ -192,11 +224,14 @@ class AgentExecutionGateway:
                 req.sl,
                 req.tp,
                 req.comment,
+                draft_id=req.draft_id,
+                requested_price=req.requested_price,
             ):
                 return self._reject(req, "DUPLICATE", "decision already submitted")
 
+            position: dict[str, Any] | None = None
             try:
-                sent = broker.send_market_order(
+                sent: Any = broker.send_market_order(
                     rt.mcp,
                     req.symbol,
                     req.side,
@@ -205,77 +240,98 @@ class AgentExecutionGateway:
                     req.tp,
                     req.comment,
                 )
-            except BrokerError as exc:
-                rt.store.update_order(req.decision_id, state="rejected", error=str(exc))
-                return self._reject(req, "BROKER", str(exc))
-
-            order_id, position_id = broker.extract_order_ticket(sent)
-            ticket = position_id or order_id
-            if not ticket:
-                rt.store.update_order(
-                    req.decision_id, state="unknown", broker_json=str(sent)
-                )
-                return self._reject(req, "UNRESOLVED", "broker returned no ticket")
+            except Exception as exc:  # noqa: BLE001 - record exactly what the broker said
+                # A transport error can arrive after MT5 accepted the order:
+                # look at the terminal before recording a failure.
+                position = self._await_new_position(req.symbol, before, timeout_s=2.0)
+                if position is None:
+                    rt.store.update_order(
+                        req.decision_id,
+                        state="failed",
+                        error=str(exc),
+                        broker_json=json.dumps({"error": str(exc)}),
+                    )
+                    self._event("order.send_failed", req, {"error": str(exc)})
+                    return OrderResult(False, "BROKER", str(exc), attempted=True)
+                sent = {"reconciled_after_error": str(exc), "position_id": position["ticket"]}
+                order_id, ticket = None, str(position["ticket"])
+            else:
+                order_id, position_id = broker.extract_order_ticket(sent)
+                ticket = position_id or order_id
+                if not ticket:
+                    rt.store.update_order(
+                        req.decision_id,
+                        state="unconfirmed",
+                        broker_json=json.dumps(sent, default=str),
+                    )
+                    return OrderResult(
+                        False, "UNRESOLVED", "broker returned no ticket",
+                        attempted=True, broker_response=sent,
+                    )
 
             rt.store.update_order(
                 req.decision_id,
                 state="sent",
                 ticket=order_id,
                 position_id=ticket,
+                broker_json=json.dumps(sent, default=str),
             )
 
-            position = self._await_position_by_ticket(req.symbol, ticket, timeout_s=5.0)
+            position = position or self._await_position_by_ticket(
+                req.symbol, ticket, timeout_s=5.0
+            )
             if position is None:
-                rt.store.update_order(req.decision_id, state="unresolved")
-                return OrderResult(
-                    False, "UNRESOLVED", "no position matched the returned ticket"
-                )
-
-            if self._is_protected(position, req, rt):
                 rt.store.update_order(
-                    req.decision_id, state="filled", filled_price=position.get("price_open")
-                )
-                self._event(
-                    "order.filled",
-                    req,
-                    {"ticket": ticket, "price": position.get("price_open")},
+                    req.decision_id,
+                    state="unconfirmed",
+                    error="no position matched the returned ticket",
                 )
                 return OrderResult(
-                    True,
-                    "OK",
-                    "filled and protected",
-                    position_ticket=ticket,
-                    fill_price=position.get("price_open"),
+                    False, "UNRESOLVED", "no position matched the returned ticket",
+                    attempted=True, broker_response=sent,
                 )
 
-            # One repair attempt, then flatten rather than leave naked risk.
-            try:
-                broker.modify_position_sl_tp(
-                    rt.mcp, req.symbol, ticket, req.sl, req.tp
-                )
-            except BrokerError as exc:
-                self._event("order.protection_retry_failed", req, {"error": str(exc)})
-            refreshed = self._await_position_by_ticket(req.symbol, ticket, timeout_s=2.0)
-            if refreshed is not None and self._is_protected(refreshed, req, rt):
-                rt.store.update_order(req.decision_id, state="filled")
-                return OrderResult(
-                    True, "OK", "filled and protected", position_ticket=ticket
-                )
+            if not self._is_protected(position, req, rt):
+                # One repair attempt, then flatten rather than leave naked risk.
+                try:
+                    broker.modify_position_sl_tp(
+                        rt.mcp, req.symbol, ticket, req.sl, req.tp
+                    )
+                except BrokerError as exc:
+                    self._event("order.protection_retry_failed", req, {"error": str(exc)})
+                refreshed = self._await_position_by_ticket(req.symbol, ticket, timeout_s=2.0)
+                if refreshed is None or not self._is_protected(refreshed, req, rt):
+                    try:
+                        broker.close_position(rt.mcp, req.symbol, ticket)
+                    except BrokerError as exc:
+                        self._event("order.flatten_failed", req, {"error": str(exc)})
+                    rt.store.update_order(
+                        req.decision_id, state="failed", error="SL/TP missing; position closed"
+                    )
+                    self._event("order.protection_failed", req, {"ticket": ticket})
+                    return OrderResult(
+                        False,
+                        "PROTECTION_FAILED",
+                        "fill arrived without SL/TP; position closed",
+                        position_ticket=ticket,
+                        unprotected=True,
+                        attempted=True,
+                        broker_response=sent,
+                    )
+                position = refreshed
 
-            try:
-                broker.close_position(rt.mcp, req.symbol, ticket)
-            except BrokerError as exc:
-                self._event("order.flatten_failed", req, {"error": str(exc)})
-            rt.store.update_order(
-                req.decision_id, state="protection_failed", error="SL/TP missing"
-            )
-            self._event("order.protection_failed", req, {"ticket": ticket})
+            fill_price = position.get("price_open")
+            rt.store.update_order(req.decision_id, state="filled", filled_price=fill_price)
+            self._event("order.filled", req, {"ticket": ticket, "price": fill_price})
             return OrderResult(
-                False,
-                "PROTECTION_FAILED",
-                "fill arrived without SL/TP; position closed",
+                True,
+                "OK",
+                "filled and protected",
                 position_ticket=ticket,
-                unprotected=True,
+                fill_price=fill_price,
+                attempted=True,
+                position=position,
+                broker_response=sent,
             )
 
     def close(self, ticket: str, reason: str = "MANUAL") -> OrderResult:
@@ -502,6 +558,21 @@ class AgentExecutionGateway:
             )
         except Exception:  # noqa: BLE001 - audit must not break execution
             pass
+
+    def _await_new_position(
+        self, symbol: str, before: set[str], timeout_s: float
+    ) -> dict[str, Any] | None:
+        """A position on ``symbol`` that was not open before the send."""
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            try:
+                for position in self._rt.positions(symbol):
+                    if str(position["ticket"]) not in before:
+                        return position
+            except BrokerError:
+                pass
+            time.sleep(0.1)
+        return None
 
     def _await_position_by_ticket(
         self, symbol: str, ticket: str, timeout_s: float

@@ -1069,7 +1069,9 @@ def close_agent_position(ticket: str, rt: Runtime = Depends(get_rt)) -> dict[str
         raise ApiError(404, "not_found", f"no agent position {ticket}")
     result = rt.gateway.close(str(ticket), "MANUAL")
     if result.ok:
-        rt.store.close_agent_position(str(ticket), "MANUAL", 0.0, 0.0)
+        from backend.ignite.agent.position_manager import record_close
+
+        record_close(rt, str(ticket), "MANUAL")
     return {"ok": result.ok, "result": {"code": result.code, "detail": result.detail}}
 
 
@@ -1230,7 +1232,20 @@ def agent_baseline_report(
 
 @router.put("/agent/config")
 def agent_config_put(body: AgentConfigPatch, rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
-    config = rt.config_service.update(body.model_dump(exclude_unset=True, exclude_none=True))
+    if "execution_mode" in body.model_fields_set:
+        # The autonomy ladder moves only through the evidence-gated
+        # POST /api/mode/promote and POST /api/mode/demote (PRD Goal 5).
+        raise ApiError(
+            400,
+            "execution_mode_readonly",
+            "execution_mode changes only via /api/mode/promote or /api/mode/demote",
+        )
+    try:
+        config = rt.config_service.update(
+            body.model_dump(exclude_unset=True, exclude_none=True)
+        )
+    except ConfigError as exc:
+        raise ApiError(400, "config_invalid", str(exc)) from exc
     return config.__dict__
 
 

@@ -100,7 +100,9 @@ class Runtime:
             self.knowledge = exc
 
         self.jobs: dict[str, Job] = {}
-        self.execution_lock = threading.Lock()
+        # Re-entrant: execute_draft holds it around gateway.place, which
+        # takes it again so direct callers are serialised too.
+        self.execution_lock = threading.RLock()
 
         self._jobs_lock = threading.Lock()
         self._mcp_lock = threading.Lock()

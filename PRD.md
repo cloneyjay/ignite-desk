@@ -30,7 +30,7 @@ These are the rules an agent must not break while "improving" the code. If a tas
 
 1. **The LLM decides; deterministic code bounds it.** Entry/exit/stand-aside decisions come from the LLM. Risk caps, daily loss, position caps, loss-streak breaker, spread/news/drift guards, mandatory stop loss, and the kill switch are deterministic and the LLM has no tool to change them.
 2. **One decision brain.** Chat (`UnifiedChatAgent`) and the scheduled cycle (`AgentEngine`/`Orchestrator`) both run through `LLMHarness`. Do not add a second rules-based router, signal-to-order shortcut, or alternate execution path.
-3. **One execution path.** Every order goes through `execute_draft_autonomous` (autonomous) or the confirm→token→`execute_draft` handshake (UI), then the gateway guards. Never call `gateway.place()` or MT5 order tools from agent/engine code directly.
+3. **One execution path.** Every order goes through `execute_draft_autonomous` (autonomous) or the confirm→token→`execute_draft` handshake (UI); both send only through `gateway.place()`, which validates, sends, binds the ticket and verifies SL/TP. Never call `gateway.place()` or MT5 order tools from agent/engine code directly. The scheduled cycle's LLM cannot place orders mid-loop: its entries come only from its final decision, matched against its draft.
 4. **One permission gate.** Every tool call is gated by `permission_allowed` in `agent/tools.py`. New tools default to fail-closed (not read-only, not concurrent) and declare their permission.
 5. **Fail closed.** No data, no model, unreadable history, parse failure, or missing draft means no trade. Never guess a value to keep going. The kill switch blocks new entries but always allows closes.
 6. **Numbers come from tools.** Prices, ATR, forecasts, balances used for orders come from MT5/Kronos/analysis tools and are re-validated at send time, never taken from LLM prose.
@@ -69,7 +69,8 @@ These are the rules an agent must not break while "improving" the code. If a tas
 
 **Success criteria:**
 - Drafts carry a TTL (default 90 s) and expire automatically.
-- Execution re-validates at send time: state, expiry, single-use token, kill switch, drift, spread, open position, margin, news blackout, broker `trade_check_market_order`.
+- Execution re-validates at send time: state, expiry, single-use token, kill switch, drift, spread, open position, margin, news blackout, broker `trade_check_market_order`, then the gateway: watchlist, terminal state, daily loss, position caps, per-trade risk cap (`max_risk_pct`), portfolio risk cap, lot step, SL/TP sides. Unknown equity blocks the entry. A fill without SL/TP is repaired once, else closed.
+- For agent entries the gateway also requires `operating_mode = autonomous` and `execution_mode` ≠ `shadow`. `execution_mode` moves only through `/api/mode/promote` and `/api/mode/demote`, never through `PUT /api/agent/config`; `autonomy_level` is 0–2.
 - In autonomous mode the decision must match its draft (LONG = buy, SHORT = sell) or nothing is sent.
 - Shadow → demo → live promotion requires confirmation; live requires an account number.
 - Cycle circuit breakers (daily loss, position cap, consecutive-loss streak) stop trading and the LLM cannot override them.

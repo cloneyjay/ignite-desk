@@ -25,7 +25,11 @@ from backend.ignite.agent.config import AgentConfig
 from backend.ignite.agent.decision import Decision
 from backend.ignite.agent.evaluation import harness_fingerprint
 from backend.ignite.agent.orchestrator import SYSTEM_PROMPT, Orchestrator
-from backend.ignite.services.execution import ExecutionError, execute_draft_autonomous
+from backend.ignite.services.execution import (
+    ExecutionError,
+    execute_draft_autonomous,
+    normalize_side,
+)
 from backend.ignite.services.runtime import Runtime
 
 LOSS_STREAK_LOOKBACK_DAYS = 7
@@ -60,7 +64,7 @@ class GuardResult:
     reason: str | None = None
 
 
-_SIDE_FOR_ACTION = {"LONG": "buy", "SHORT": "sell"}
+_SIDE_FOR_ACTION = {"LONG": "long", "SHORT": "short"}
 
 
 def _risk_mismatch(draft: dict[str, Any], risk: Any) -> str | None:
@@ -195,7 +199,11 @@ class AgentEngine:
                 execution_error = self._validate_entry(decision)
                 if execution_error is None:
                     try:
-                        execute_draft_autonomous(self.rt, str(decision.links.draft_id))
+                        execute_draft_autonomous(
+                            self.rt,
+                            str(decision.links.draft_id),
+                            decision_id=decision.links.decision_id,
+                        )
                         executed = True
                     except ExecutionError as exc:
                         execution_error = f"{exc.code}: {exc.detail}"
@@ -280,7 +288,11 @@ class AgentEngine:
             except Exception:
                 return "draft_expiry_check_failed"
         expected = _SIDE_FOR_ACTION[decision.action]
-        if str(draft.get("side", "")).lower() != expected:
+        try:
+            draft_side = normalize_side(str(draft.get("side", "")))
+        except ExecutionError:
+            draft_side = None
+        if draft_side != expected:
             return (
                 f"decision_draft_mismatch: decision {decision.action} "
                 f"but draft side is {draft.get('side')}"
@@ -326,7 +338,9 @@ class AgentEngine:
         try:
             pnl = self.rt.ledger.daily()
         except Exception as exc:
-            self.rt.store.audit("agent.cycle.blocked", {"reason": "ledger_error", "error": str(exc)})
+            self.rt.store.audit(
+                "agent", "cycle_blocked", {"reason": "ledger_error"}, str(exc)
+            )
             return GuardResult(ok=False, reason="ledger_unavailable")
         if not pnl.available:
             return GuardResult(ok=False, reason="daily_pnl_unavailable")

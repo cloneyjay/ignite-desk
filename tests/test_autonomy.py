@@ -68,7 +68,8 @@ def test_autonomy_levels(rt):
 
 
 def test_policy_enforcement(rt):
-    rt.config_service.update({"autonomy_level": 3, "operating_mode": "autonomous", "execution_mode": "live"})
+    # Level 2 is the ceiling: no level lets the LLM change risk or policy.
+    rt.config_service.update({"autonomy_level": 2, "operating_mode": "autonomous", "execution_mode": "live"})
     pe = PolicyEngine(rt)
     # Load a test policy with forbidden symbols
     import tempfile
@@ -89,7 +90,8 @@ def test_policy_enforcement(rt):
 
 
 def test_policy_drawdown_limit(rt):
-    rt.config_service.update({"autonomy_level": 3, "operating_mode": "autonomous", "execution_mode": "live"})
+    # Level 2 is the ceiling: no level lets the LLM change risk or policy.
+    rt.config_service.update({"autonomy_level": 2, "operating_mode": "autonomous", "execution_mode": "live"})
     pe = PolicyEngine(rt)
     # Load a test policy with daily loss limit
     import tempfile
