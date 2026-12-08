@@ -10,7 +10,6 @@ import {
   useHealth,
   useJob,
   useLatestAnalysis,
-  useRefreshDraft,
   useRemoveSymbol,
   useSettings,
   useStartAnalysis,
@@ -69,7 +68,6 @@ export default function Watchlist() {
   const jobAnalysis = useAnalysis(job.data?.analysis_id ?? null);
 
   const start = useStartAnalysis();
-  const refresh = useRefreshDraft();
   const addSymbol = useAddSymbol();
   const removeSymbol = useRemoveSymbol();
 
@@ -439,17 +437,17 @@ export default function Watchlist() {
                   className="whitespace-nowrap"
                   onClick={() => setDrawerOpen(true)}
                 >
-                  View analysis
+                  View decision
                   <Badge
                     tone={
-                      analysis.signal.side === "long"
+                      analysis.decision?.action === "LONG"
                         ? "long"
-                        : analysis.signal.side === "short"
+                        : analysis.decision?.action === "SHORT"
                           ? "short"
                           : "neutral"
                     }
                   >
-                    {analysis.signal.side === "none" ? "no trade" : analysis.signal.side}
+                    {(analysis.decision?.action ?? "no decision").replace(/_/g, " ").toLowerCase()}
                   </Badge>
                 </Button>
               ) : null}
@@ -561,19 +559,7 @@ export default function Watchlist() {
           job={job.data ?? null}
           onClose={() => setDrawerOpen(false)}
           onExecute={(draftId) => setExecDraftId(draftId)}
-          onRefreshDraft={() => {
-            if (!analysis) return;
-            refresh.mutate(analysis.id, {
-              onError: (error) =>
-                push({
-                  tone: "danger",
-                  title: "Could not refresh the draft",
-                  message: error instanceof ApiError ? error.message : String(error),
-                }),
-            });
-          }}
           onReanalyse={analyse}
-          refreshing={refresh.isPending}
           analysing={start.isPending || running}
         />
       ) : null}

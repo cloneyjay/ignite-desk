@@ -1,15 +1,13 @@
-"""The analysis graph.
+"""The analysis graph: bars -> features -> Kronos forecast -> statistics and notes.
 
-bars -> features -> forecast -> signal -> risk -> draft.
-
-Everything here is deterministic given the same bars and model. No LLM touches
-these numbers.
+Measurement only. It does not pick a side or draft a trade: the LLM reads the
+result as evidence and decides (a draft comes from its draft_create).
 """
 
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -17,17 +15,10 @@ import numpy as np
 import pandas as pd
 
 from backend.ignite.analysis import features as feat
-from backend.ignite.analysis.risk import DraftPlan, RiskConfig, SymbolSpec, plan
-from backend.ignite.analysis.signal import (
-    Signal,
-    SignalConfig,
-    Side,
-    evaluate,
-    validate_against_desk,
-)
+from backend.ignite.analysis.forecast import ForecastStats, desk_notes, forecast_stats
 from backend.ignite.forecasting.client import ForecastClient
 from backend.ignite.market.bars import fetch_bars, future_timestamps
-from backend.ignite.market.symbols import calc_margin, calc_profit, get_spec, quote
+from backend.ignite.market.symbols import get_spec
 from backend.ignite.market.time import Clock
 from backend.ignite.mcp.client import MCPClient
 
@@ -42,72 +33,9 @@ def _tick(progress: Progress | None, step: str, message: str, pct: int) -> None:
         progress(step, message, pct)
 
 
-def _attach_economics(
-    mcp: MCPClient, symbol: str, draft: DraftPlan, spec: SymbolSpec, reference: float
-) -> DraftPlan:
-    """Fill in broker margin and the exact worst-case loss at the stop."""
-    if draft.blocked:
-        return draft
-    margin = worst = None
-    try:
-        margin = calc_margin(mcp, symbol, draft.side, draft.lots, reference)
-        worst = calc_profit(mcp, symbol, draft.side, draft.lots, reference, draft.sl)
-    except Exception:  # noqa: BLE001 - economics are informative, not blocking
-        pass
-    return replace(draft, margin=margin, worst_case_usd=worst)
-
-
-def build_draft(
-    mcp: MCPClient,
-    symbol: str,
-    side: Side,
-    atr: float,
-    spread_points: float,
-    equity: float,
-    spec: SymbolSpec,
-    risk_config: RiskConfig = RiskConfig(),
-    last_close: float | None = None,
-) -> DraftPlan:
-    """Create a fresh draft against the live quote, with the drift guard applied.
-
-    Used both by the analysis graph and by "refresh draft" on an existing
-    analysis. The reference price always comes from the live market, never from
-    the last closed bar.
-    """
-    if side not in ("long", "short"):
-        raise ValueError(f"cannot draft a {side!r} signal")
-    bid, ask = quote(mcp, symbol)
-    reference = ask if side == "long" else bid
-    draft = plan(side, reference, atr, equity, spec, spread_points, risk_config)
-    if last_close is not None:
-        draft = drift_block(
-            draft, reference, last_close, atr, risk_config.max_drift_atr
-        )
-    return _attach_economics(mcp, symbol, draft, spec, reference)
-
-
-def drift_block(
-    draft: DraftPlan, reference: float, last_close: float, atr: float, max_drift_atr: float
-) -> DraftPlan:
-    if atr <= 0:
-        return draft
-    drift_atr = abs(reference - last_close) / atr
-    if drift_atr <= max_drift_atr:
-        return draft
-    return replace(
-        draft,
-        blocked=True,
-        block_reason=(
-            f"price drifted {drift_atr:.2f} ATR from the last closed bar "
-            f"({last_close:.2f} -> {reference:.2f}), max {max_drift_atr:.2f}"
-        ),
-    )
-
-
 @dataclass
 class AnalysisResult:
     analysis_id: str
-    draft_id: str | None
     created_at: str
     symbol: str
     timeframe: str
@@ -121,10 +49,8 @@ class AnalysisResult:
     features: feat.Features
     paths: np.ndarray
     future: list[pd.Timestamp]
-    signal: Signal
-    draft: DraftPlan | None
-    risk_version: str
-    equity: float
+    stats: ForecastStats
+    notes: tuple[str, ...]
 
 
 def run_analysis(
@@ -133,12 +59,9 @@ def run_analysis(
     forecast_client: ForecastClient,
     symbol: str,
     timeframe: str,
-    equity: float,
     *,
     horizon: int | None = None,
     samples: int = 25,
-    signal_config: SignalConfig = SignalConfig(),
-    risk_config: RiskConfig = RiskConfig(),
     bars: pd.DataFrame | None = None,
     realtime_price: float | None = None,
     calendar_events: list[dict[str, object]] | None = None,
@@ -151,7 +74,7 @@ def run_analysis(
     horizon = horizon or DEFAULT_HORIZON[timeframe]
 
     _tick(progress, "symbol", f"validating {symbol}", 5)
-    spec: SymbolSpec = get_spec(mcp, symbol)
+    get_spec(mcp, symbol)  # fails fast on an unknown symbol
 
     if bars is None:
         _tick(progress, "bars", f"fetching {lookback} closed {timeframe} bars", 10)
@@ -174,40 +97,21 @@ def run_analysis(
         ),
     )
 
-    _tick(progress, "signal", "evaluating signal.v1", 85)
-    signal = evaluate(paths, features.last_close, features.atr, signal_config)
-    if realtime_price is not None:
-        signal = validate_against_desk(
-            signal,
-            trend=features.trend,
-            last_close=features.last_close,
-            realtime_price=realtime_price,
-            atr=features.atr,
-            calendar_events=calendar_events,
-        )
-
-    draft: DraftPlan | None = None
-    draft_id: str | None = None
-    if signal.side in ("long", "short"):
-        _tick(progress, "risk", "sizing position and placing stops", 92)
-        draft = build_draft(
-            mcp,
-            symbol,
-            signal.side,
-            features.atr,
-            features.spread_points,
-            equity,
-            spec,
-            risk_config,
-            last_close=features.last_close,
-        )
-        draft_id = uuid.uuid4().hex
+    _tick(progress, "stats", "summarising the forecast", 90)
+    stats = forecast_stats(paths, features.last_close, features.atr)
+    notes = desk_notes(
+        stats,
+        trend=features.trend,
+        last_close=features.last_close,
+        atr=features.atr,
+        realtime_price=realtime_price,
+        calendar_events=calendar_events,
+    )
 
     _tick(progress, "done", "analysis complete", 100)
 
     return AnalysisResult(
         analysis_id=uuid.uuid4().hex,
-        draft_id=draft_id,
         created_at=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         symbol=symbol,
         timeframe=timeframe,
@@ -221,8 +125,6 @@ def run_analysis(
         features=features,
         paths=paths,
         future=future,
-        signal=signal,
-        draft=draft,
-        risk_version=risk_config.version,
-        equity=equity,
+        stats=stats,
+        notes=notes,
     )

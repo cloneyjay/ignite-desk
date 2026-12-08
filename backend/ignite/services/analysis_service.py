@@ -1,30 +1,70 @@
-"""Analysis jobs: fetch, cache-check, run the graph, persist, notify.
+"""Analysis: Kronos measurement, and the dashboard's "Analyse" job.
 
-One job at a time is enough: the Kronos worker serialises anyway. The cache key
-is the last closed bar, so a second click on the same bar is instant (W-5).
+``measure`` runs the Kronos analysis for the last closed bar (cached per bar)
+and stores numbers only. The dashboard job measures, then asks the LLM for a
+decision on the symbol in operator mode (read and prepare tools, never
+execute): the operator confirms any order it proposes.
 """
 
 from __future__ import annotations
 
-import json
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
-from backend.ignite.analysis.graph import (
-    DEFAULT_HORIZON,
-    DEFAULT_LOOKBACK,
-    build_draft,
-    run_analysis,
-)
+from backend.ignite.analysis.graph import DEFAULT_HORIZON, DEFAULT_LOOKBACK, run_analysis
 from backend.ignite.market.bars import fetch_bars
 from backend.ignite.services.runtime import Job, Runtime
-from backend.ignite.store.db import utc_now
 
 
 class AnalysisError(ValueError):
     pass
+
+
+def measure(
+    rt: Runtime,
+    symbol: str,
+    timeframe: str,
+    *,
+    horizon: int | None = None,
+    samples: int = 25,
+    progress: Callable[[str, str, int], None] | None = None,
+) -> tuple[str, bool]:
+    """Kronos analysis of the last closed bar. Returns (analysis_id, cached)."""
+    if timeframe not in DEFAULT_LOOKBACK:
+        raise AnalysisError(f"unsupported timeframe {timeframe!r}")
+    lookback = DEFAULT_LOOKBACK[timeframe]
+    if progress:
+        progress("bars", f"fetching {lookback} closed {timeframe} bars", 8)
+    bars = fetch_bars(rt.mcp, rt.clock(), symbol, timeframe, lookback)
+    cached = rt.store.find_analysis_for_bar(symbol, timeframe, str(bars["time"].iloc[-1]))
+    if cached is not None:
+        return cached["id"], True
+
+    bid, ask = rt.quote(symbol)
+    calendar_events: list[dict[str, Any]] = []
+    try:
+        now = datetime.now(timezone.utc)
+        calendar_events = rt.news.calendar(now - timedelta(hours=2), now + timedelta(hours=2))
+    except Exception:  # noqa: BLE001 - the blackout guard still applies at send time
+        calendar_events = []
+
+    result = run_analysis(
+        rt.mcp,
+        rt.clock(),
+        rt.forecast,
+        symbol,
+        timeframe,
+        horizon=horizon or DEFAULT_HORIZON[timeframe],
+        samples=samples,
+        bars=bars,
+        realtime_price=(bid + ask) / 2.0,
+        calendar_events=calendar_events,
+        progress=progress,
+    )
+    rt.store.save_analysis(result)
+    return result.analysis_id, False
 
 
 def start_analysis(
@@ -66,82 +106,38 @@ def start_analysis(
 
 
 def _worker(rt: Runtime, job: Job, horizon: int | None, samples: int) -> None:
+    from backend.ignite.agent.engine import AgentEngine
+
     try:
-        lookback = DEFAULT_LOOKBACK[job.timeframe]
-        rt.job_progress(
-            job, "bars", f"fetching {lookback} closed {job.timeframe} bars", 8
-        )
-        bars = fetch_bars(rt.mcp, rt.clock(), job.symbol, job.timeframe, lookback)
-        last_bar = str(bars["time"].iloc[-1])
-
-        cached = rt.store.find_analysis_for_bar(job.symbol, job.timeframe, last_bar)
-        if cached is not None:
-            job.analysis_id = cached["id"]
-            job.cached = True
-            job.status = "done"
-            job.step = "cached"
-            job.message = "reused the analysis for this bar"
-            job.pct = 100
-            rt.job_progress(job, "cached", "reused the analysis for this bar", 100)
-            rt.events.publish(
-                "analysis.done",
-                {
-                    "job_id": job.id,
-                    "analysis_id": cached["id"],
-                    "cached": True,
-                    "symbol": job.symbol,
-                    "timeframe": job.timeframe,
-                },
-            )
-            return
-
-        equity = float(rt.account().get("equity") or 0.0)
-        if equity <= 0:
-            raise AnalysisError("account equity is not available")
-
-        bid, ask = rt.quote(job.symbol)
-        calendar_events: list[dict[str, Any]] = []
-        try:
-            now = datetime.now(timezone.utc)
-            calendar_events = rt.news.calendar(
-                now - timedelta(hours=2), now + timedelta(hours=2)
-            )
-        except Exception:
-            # Calendar availability is reported in the narrative and remains
-            # an execution guard; forecasting should still be inspectable.
-            calendar_events = []
-
-        result = run_analysis(
-            rt.mcp,
-            rt.clock(),
-            rt.forecast,
+        # Kronos fills the first 60%, the LLM's decision the rest.
+        analysis_id, cached = measure(
+            rt,
             job.symbol,
             job.timeframe,
-            equity,
-            horizon=horizon or DEFAULT_HORIZON[job.timeframe],
+            horizon=horizon,
             samples=samples,
-            risk_config=rt.risk_config(),
-            bars=bars,
-            realtime_price=(bid + ask) / 2.0,
-            calendar_events=calendar_events,
-            progress=lambda step, message, pct: rt.job_progress(job, step, message, pct),
+            progress=lambda step, message, pct: rt.job_progress(job, step, message, pct * 6 // 10),
         )
-        rt.store.save_analysis(result, rt.settings.draft_ttl_s)
-
-        job.analysis_id = result.analysis_id
+        job.analysis_id = analysis_id
+        job.cached = cached
+        rt.job_progress(job, "agent", "the agent is weighing the evidence", 65)
+        AgentEngine(rt, rt.config()).analyse_symbol(
+            job.symbol, job.timeframe, operator_analysis_id=analysis_id
+        )
+        decision = rt.store.decision_for_analysis(analysis_id) or {}
         job.status = "done"
         job.step = "done"
-        job.message = "analysis complete"
+        job.message = "the agent decided"
         job.pct = 100
         rt.events.publish(
             "analysis.done",
             {
                 "job_id": job.id,
-                "analysis_id": result.analysis_id,
-                "cached": False,
+                "analysis_id": analysis_id,
+                "cached": cached,
                 "symbol": job.symbol,
                 "timeframe": job.timeframe,
-                "side": result.signal.side,
+                "decision": decision.get("decision"),
             },
         )
     except Exception as exc:  # noqa: BLE001 - the job owns its failure
@@ -157,79 +153,3 @@ def _worker(rt: Runtime, job: Job, horizon: int | None, samples: int) -> None:
                 "error": str(exc),
             },
         )
-
-
-def refresh_draft(rt: Runtime, analysis: dict[str, Any]) -> dict[str, Any]:
-    """Mint a fresh draft for an existing analysis (explicit user action).
-
-    The stored analysis stays untouched; only entry price, drift check and
-    expiry are refreshed. Stale drafts are never resurrected silently.
-    """
-    side = analysis["signal"]
-    if side not in ("long", "short"):
-        raise AnalysisError("this analysis produced no trade")
-    features = json.loads(analysis["features_json"])
-    atr = float(features["atr"])
-    last_close = float(features["last_close"])
-    symbol = analysis["symbol"]
-
-    spec = rt.spec(symbol)
-    spread = rt.spread(symbol)
-    equity = float(rt.account().get("equity") or 0.0)
-    if equity <= 0:
-        raise AnalysisError("account equity is not available")
-
-    draft = build_draft(
-        rt.mcp,
-        symbol,
-        side,
-        atr,
-        spread,
-        equity,
-        spec,
-        rt.risk_config(),
-        last_close=last_close,
-    )
-    return insert_draft(rt, analysis["id"], draft)
-
-
-def insert_draft(rt: Runtime, analysis_id: str, draft: Any) -> dict[str, Any]:
-    now = datetime.now().astimezone().replace(microsecond=0)
-    created = utc_now()
-    expires = (
-        datetime.fromisoformat(created) + timedelta(seconds=rt.settings.draft_ttl_s)
-    ).isoformat()
-    draft_id = uuid.uuid4().hex
-    rt.store.insert_draft(
-        {
-            "id": draft_id,
-            "analysis_id": analysis_id,
-            "created_at": created,
-            "expires_at": expires,
-            "state": "blocked" if draft.blocked else "draft",
-            "side": draft.side,
-            "lots": draft.lots,
-            "reference_price": draft.reference_price,
-            "sl": draft.sl,
-            "tp": draft.tp,
-            "risk_usd": draft.risk_usd,
-            "risk_pct": draft.risk_pct,
-            "rr": draft.rr,
-            "margin": draft.margin,
-            "worst_case_usd": draft.worst_case_usd,
-            "blocked": int(draft.blocked),
-            "block_reason": draft.block_reason,
-            "idempotency_key": f"{analysis_id}:{now.timestamp()}:{draft.lots}",
-        }
-    )
-    stored = rt.store.get_draft(draft_id)
-    rt.events.publish(
-        "draft.created",
-        {
-            "draft_id": draft_id,
-            "analysis_id": analysis_id,
-            "side": draft.side,
-            "blocked": draft.blocked,
-        },
-    )
-    return stored or {}

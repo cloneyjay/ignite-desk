@@ -9,7 +9,6 @@ reviewed_by: user48
 priority: 90
 tags: [contract, tick, sizing]
 facts: [instrument.contract_size]
-applies_to: [analysis_narrative]
 max_words: 180
 ---
 

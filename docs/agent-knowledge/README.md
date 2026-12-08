@@ -1,8 +1,9 @@
 # Agent knowledge cards
 
 These markdown files are the desk's reviewed memory. They are loaded into
-SQLite (`knowledge_cards` + FTS5) at startup and selected by scope for each
-agent skill. The model never chooses a card; the selector is deterministic.
+SQLite (`knowledge_cards` + FTS5) at startup. The trading LLM reads them on
+demand with the `knowledge_cards` tool: an index of reviewed cards, then the
+card it asks for, rendered with live desk facts. Draft cards never reach it.
 
 ## Format
 
@@ -15,10 +16,9 @@ layer: L1                   # L1 desk rule | L2 market knowledge | L3 computed m
 version: 1
 status: reviewed            # draft cards are never sent to a model
 reviewed_by: user48
-priority: 50                # higher is selected first
+priority: 50                # higher is listed first
 tags: [risk, sizing]
 facts: [risk.risk_pct]      # every placeholder must be declared here
-applies_to: [analysis_narrative]
 max_words: 180
 ---
 ```
@@ -32,7 +32,6 @@ if the engine owns it.
 - `status: reviewed` requires `reviewed_by`. Draft cards stay out of prompts.
 - Every placeholder must be declared in `facts` and must exist in the fact
   registry. Unused declarations are errors too.
-- `applies_to` must name at least one known skill.
 - The body must stay inside `max_words`.
 - Editing a reviewed card means bumping `version` and reviewing it again.
 

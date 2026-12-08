@@ -31,7 +31,6 @@ reviewed_by: reviewer
 priority: 70
 tags: [risk, example]
 facts: [risk.risk_pct]
-applies_to: [analysis_narrative]
 max_words: 80
 ---
 
@@ -53,7 +52,6 @@ def test_parse_valid_card():
     assert card.id == "risk.example-card"
     assert card.version == 2
     assert card.priority == 70
-    assert card.applies_to == ("analysis_narrative",)
     assert card.words > 0
 
 

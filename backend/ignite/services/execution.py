@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from backend.ignite.analysis.risk import size_lots
 from backend.ignite.services.broker import BrokerError, check_market_order
 from backend.ignite.services.gateway import OrderRequest
 from backend.ignite.services.runtime import Runtime
@@ -393,13 +394,16 @@ def create_draft(
     *,
     analysis_id: str,
     side: str,
-    lots: float,
+    lots: float | None,
     reference_price: float,
     sl: float,
     tp: float,
     ttl_s: int | None = None,
 ) -> dict[str, Any]:
     """Create a time-limited order draft pending confirmation.
+
+    ``lots=None`` sizes it to the desk's risk per trade from the stop distance
+    (a calculation, not a decision: side, entry, stop and target are the LLM's).
 
     Fail-closed: the draft references an analysis row (foreign key), so a
     missing analysis means no draft and no trade. Risk figures are
@@ -417,6 +421,13 @@ def create_draft(
         raise ValueError(f"cannot create draft: analysis {analysis_id} not found")
 
     symbol = analysis["symbol"]
+    if lots is None:
+        equity = float((rt.account() or {}).get("equity") or 0.0)
+        lots = size_lots(
+            equity * rt.config().risk_pct, abs(float(reference_price) - float(sl)), rt.spec(symbol)
+        )
+        if lots <= 0:
+            raise ValueError("even the broker's minimum size risks more than allowed with this stop")
     risk_usd = risk_pct = rr = None
     try:
         spec = rt.spec(symbol)

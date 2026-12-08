@@ -224,7 +224,7 @@ class FakeForecast:
     def forecast(self, bars, future_timestamps, samples=25, lookback=288, **_: Any):
         self.calls += 1
         last = float(bars["close"].iloc[-1])
-        # 70% of paths end 8 points higher: a clean LONG under signal.v1.
+        # 70% of paths end 8 points higher: Kronos measures a clear upward lean.
         paths = np.array(
             [[last + 8.0] if i < int(samples * 0.7) else [last - 8.0] for i in range(samples)]
         )

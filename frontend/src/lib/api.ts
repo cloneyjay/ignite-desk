@@ -8,7 +8,6 @@ import type {
   AgentMessage,
   AgentSession,
   AgentPosition,
-  AgentRunSummary,
   AgentStatus,
   Analysis,
   BarsPayload,
@@ -22,7 +21,6 @@ import type {
   ExecutionResult,
   Health,
   Job,
-  Narrative,
   NewsDetail,
   NewsItem,
   OrderRow,
@@ -143,19 +141,6 @@ export const api = {
     request<Analysis>(`/analyses/${analysisId}${query({ include_paths: includePaths })}`),
   latestAnalysis: (symbol: string, tf: string) =>
     request<Analysis>(`/analyses/latest${query({ symbol, tf })}`),
-  refreshDraft: (analysisId: string) =>
-    request<{ draft: DraftDetail["draft"]; analysis: Analysis }>(
-      `/analyses/${analysisId}/draft`,
-      { method: "POST" },
-    ),
-  narrative: (analysisId: string) =>
-    request<Narrative>(`/analyses/${analysisId}/narrative`),
-  generateNarrative: (analysisId: string, refresh = false) =>
-    request<Narrative>(`/analyses/${analysisId}/narrative`, {
-      method: "POST",
-      body: JSON.stringify({ refresh }),
-    }),
-
   draft: (draftId: string) => request<DraftDetail>(`/drafts/${draftId}`),
   confirmDraft: (draftId: string) =>
     request<ConfirmResult>(`/drafts/${draftId}/confirm`, {
@@ -215,8 +200,6 @@ export const api = {
       body: JSON.stringify(body),
     }),
   agentPositions: () => request<{ positions: AgentPosition[] }>("/agent/positions"),
-  agentRuns: (limit = 20) =>
-    request<{ runs: AgentRunSummary[]; count: number }>(`/agent/runs${query({ limit })}`),
   agentConfig: () => request<AgentConfig>("/agent/config"),
   agentConfigUpdate: (config: Partial<AgentConfig>) =>
     request<AgentConfig>("/agent/config", {

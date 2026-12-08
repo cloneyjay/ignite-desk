@@ -103,6 +103,12 @@ class ExecuteRequest(BaseModel):
 def execute(
     draft_id: str, body: ExecuteRequest, rt: Runtime = Depends(get_rt)
 ) -> dict[str, Any]:
-    return execute_draft(
-        rt, draft_id, confirm=body.confirm, token=body.token or None
+    # A draft the LLM proposed from the dashboard: the order links to its
+    # journaled decision, so evaluation scores the decision you confirmed.
+    decision_id = rt.store.decision_for_draft(draft_id)
+    result = execute_draft(
+        rt, draft_id, confirm=body.confirm, token=body.token or None, decision_id=decision_id
     )
+    if decision_id and result.get("state") == "filled":
+        rt.store.mark_decision_executed(decision_id)
+    return result

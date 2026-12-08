@@ -9,7 +9,6 @@ reviewed_by: user48
 priority: 85
 tags: [news, blackout, execution]
 facts: [news.blackout_pre_min, news.blackout_post_min]
-applies_to: [analysis_narrative]
 max_words: 180
 ---
 

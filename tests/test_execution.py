@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import replace
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import numpy as np
 import pytest
 
-from backend.ignite.analysis.risk import SymbolSpec, plan
+from backend.ignite.analysis.risk import SymbolSpec, size_lots
 from backend.ignite.config import MCPSettings, Settings
 from backend.ignite.services.execution import (
     ExecutionError,
@@ -53,32 +53,8 @@ def rt(tmp_path):
     runtime.shutdown()
 
 
-def seed_draft(
-    rt: Runtime,
-    *,
-    side: str = "long",
-    reference: float = 3930.13,
-    atr: float = 10.0,
-    ttl_s: int = 90,
-    blocked: bool = False,
-) -> tuple[str, str]:
-    draft = plan(side, reference, atr, 3000.0, XAU, 13.0)
-    draft = replace(
-        draft,
-        margin=7.82,
-        worst_case_usd=round(-draft.risk_usd, 2),
-        blocked=blocked,
-        block_reason="test block" if blocked else None,
-    )
-    signal = SimpleNamespace(
-        side=side,
-        p_up=0.8,
-        edge=8.0,
-        edge_atr=0.8,
-        dispersion=1.0,
-        reasons=("test",),
-        version="signal.v1",
-    )
+def seed_analysis(rt: Runtime, analysis_id: str, *, atr: float = 10.0) -> str:
+    """A stored Kronos measurement (numbers only), as measure() saves it."""
     features = SimpleNamespace(
         atr=atr,
         last_close=3930.0,
@@ -89,10 +65,13 @@ def seed_draft(
         spread_points=13.0,
         trend="up",
     )
+    stats = SimpleNamespace(
+        p_up=0.8, edge=8.0, edge_atr=0.8, dispersion=1.0, version="forecast.v1"
+    )
+    created_at = utc_now()
     result = SimpleNamespace(
-        analysis_id=f"a{ttl_s}{side}"[:32].ljust(32, "0"),
-        draft_id=f"d{ttl_s}{side}"[:32].ljust(32, "0"),
-        created_at=utc_now(),
+        analysis_id=analysis_id,
+        created_at=created_at,
         symbol="XAUUSD",
         timeframe="M15",
         last_bar_time="2026-11-12 08:30:00",
@@ -102,13 +81,56 @@ def seed_draft(
         model_id="fake-kronos",
         infer_s=0.1,
         features=features,
-        signal=signal,
+        stats=stats,
+        notes=("test",),
         paths=np.zeros((2, 2)),
-        draft=draft,
-        risk_version="risk.v1",
     )
-    rt.store.save_analysis(result, ttl_s)
-    return result.analysis_id, result.draft_id
+    return rt.store.save_analysis(result)
+
+
+def seed_draft(
+    rt: Runtime,
+    *,
+    side: str = "long",
+    reference: float = 3930.13,
+    atr: float = 10.0,
+    ttl_s: int = 90,
+    blocked: bool = False,
+) -> tuple[str, str]:
+    """A stored measurement plus a draft as the LLM's draft_create would make it:
+    stop 1.5 ATR, target 3 ATR, 0.01 lots (15 USD of risk on 3000 equity)."""
+    sign = 1.0 if side == "long" else -1.0
+    sl, tp = reference - sign * 1.5 * atr, reference + sign * 3.0 * atr
+    lots = 0.01
+    risk_usd = round(lots * 1.5 * atr * XAU.contract_size, 2)
+    created_at = utc_now()
+    analysis_id = seed_analysis(rt, f"a{ttl_s}{side}"[:32].ljust(32, "0"), atr=atr)
+    draft_id = f"d{ttl_s}{side}"[:32].ljust(32, "0")
+    rt.store.insert_draft(
+        {
+            "id": draft_id,
+            "analysis_id": analysis_id,
+            "created_at": created_at,
+            "expires_at": (
+                datetime.fromisoformat(created_at) + timedelta(seconds=ttl_s)
+            ).isoformat(),
+            "state": "blocked" if blocked else "draft",
+            "side": side,
+            "lots": lots,
+            "reference_price": reference,
+            "sl": round(sl, 2),
+            "tp": round(tp, 2),
+            "risk_usd": risk_usd,
+            "risk_pct": round(risk_usd / 3000.0, 6),
+            "rr": 2.0,
+            "margin": 7.82,
+            "worst_case_usd": -risk_usd,
+            "blocked": int(blocked),
+            "block_reason": "test block" if blocked else None,
+            "idempotency_key": f"{analysis_id}:{side}:{lots}:{uuid4().hex[:8]}",
+        }
+    )
+    return analysis_id, draft_id
 
 
 def token_for(rt: Runtime, draft_id: str) -> str:
@@ -311,37 +333,7 @@ def test_order_is_never_sent_without_stops(rt):
 
 
 def _seed_analysis(rt) -> str:
-    spec = SymbolSpec(
-        symbol="XAUUSD",
-        digits=2,
-        point=0.01,
-        contract_size=100.0,
-        tick_value=0.1,
-        volume_min=0.01,
-        volume_max=100.0,
-        volume_step=0.01,
-        stops_level=0,
-    )
-    draft_plan = plan("long", 3930.13, 10.0, 3000.0, spec, 13.0)
-    analysis_id = f"a{uuid4().hex[:8]}"
-    signal = SimpleNamespace(
-        side="long", p_up=0.8, edge=8.0, edge_atr=0.8, dispersion=1.0,
-        reasons=("test",), version="signal.v1",
-    )
-    features = SimpleNamespace(
-        atr=10.0, last_close=3930.0, last_time="2026-11-12 08:30:00",
-        ema_fast=3931.0, ema_slow=3925.0, realized_vol_pct=0.1,
-        spread_points=13.0, trend="up",
-    )
-    result = SimpleNamespace(
-        analysis_id=analysis_id, draft_id=f"d{uuid4().hex[:8]}", created_at=utc_now(),
-        symbol="XAUUSD", timeframe="M15", last_bar_time="2026-11-12 08:30:00",
-        lookback=288, horizon=12, samples=25, model_id="fake-kronos",
-        infer_s=0.1, features=features, signal=signal,
-        paths=np.zeros((2, 2)), draft=draft_plan, risk_version="risk.v1",
-    )
-    rt.store.save_analysis(result, 90)
-    return analysis_id
+    return seed_analysis(rt, f"a{uuid4().hex[:8]}")
 
 
 def test_create_draft_persists_and_audits(rt):
@@ -378,3 +370,22 @@ def test_create_draft_rejects_missing_analysis(rt):
             sl=3920.0,
             tp=3950.0,
         )
+
+
+def test_create_draft_sizes_lots_from_the_stop_when_omitted(rt):
+    """Omitted lots: the desk's risk per trade over the LLM's stop, floored to the step."""
+    analysis_id = _seed_analysis(rt)
+    equity = float(rt.account()["equity"])
+    draft = create_draft(
+        rt,
+        analysis_id=analysis_id,
+        side="long",
+        lots=None,
+        reference_price=3930.13,
+        sl=3915.13,
+        tp=3960.13,
+    )
+    expected = size_lots(equity * rt.config().risk_pct, 15.0, rt.spec("XAUUSD"))
+    assert draft["lots"] == expected > 0
+    assert draft["risk_usd"] <= equity * rt.config().risk_pct + 1e-6
+

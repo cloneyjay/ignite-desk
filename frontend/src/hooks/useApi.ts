@@ -18,7 +18,6 @@ export const keys = {
     ["bars", symbol, tf, count] as const,
   analysis: (id: string) => ["analysis", id] as const,
   latest: (symbol: string, tf: string) => ["latest", symbol, tf] as const,
-  narrative: (id: string) => ["narrative", id] as const,
   job: (id: string) => ["job", id] as const,
   draft: (id: string) => ["draft", id] as const,
   calendar: (impact: string, currency: string) =>
@@ -96,16 +95,6 @@ export function useAnalysis(analysisId: string | null) {
   });
 }
 
-export function useNarrative(analysisId: string | null) {
-  return useQuery({
-    queryKey: keys.narrative(analysisId ?? "-"),
-    queryFn: () => api.narrative(analysisId as string),
-    enabled: Boolean(analysisId),
-    retry: false,
-    staleTime: Infinity,
-  });
-}
-
 export function useJob(jobId: string | null) {
   return useQuery({
     queryKey: keys.job(jobId ?? "-"),
@@ -134,19 +123,6 @@ export function useStartAnalysis() {
     mutationFn: api.startAnalysis,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: keys.health });
-    },
-  });
-}
-
-export function useRefreshDraft() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (analysisId: string) => api.refreshDraft(analysisId),
-    onSuccess: (result) => {
-      queryClient.invalidateQueries({ queryKey: keys.analysis(result.analysis.id) });
-      queryClient.invalidateQueries({
-        queryKey: keys.latest(result.analysis.symbol, result.analysis.timeframe),
-      });
     },
   });
 }
@@ -182,18 +158,6 @@ export function useRemoveSymbol() {
   return useMutation({
     mutationFn: (symbol: string) => api.removeSymbol(symbol),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.symbols }),
-  });
-}
-
-export function useGenerateNarrative() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ analysisId, refresh }: { analysisId: string; refresh?: boolean }) =>
-      api.generateNarrative(analysisId, refresh),
-    onSuccess: (result) => {
-      queryClient.setQueryData(keys.narrative(result.analysis_id ?? result.subject ?? ""), result);
-      queryClient.invalidateQueries({ queryKey: ["agent", "runs"] });
-    },
   });
 }
 

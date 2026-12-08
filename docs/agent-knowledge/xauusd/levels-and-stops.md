@@ -9,7 +9,6 @@ reviewed_by: user48
 priority: 84
 tags: [levels, liquidity, stops]
 facts: []
-applies_to: [analysis_narrative]
 max_words: 180
 ---
 

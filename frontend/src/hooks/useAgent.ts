@@ -5,7 +5,6 @@ import type { AgentStatus, AgentMessage } from "../lib/types";
 
 export const keys = {
   agentStatus: ["agent", "status"] as const,
-  agentRuns: ["agent", "runs"] as const,
 };
 
 export function useAgentStatus() {
@@ -42,7 +41,6 @@ export function useAgentChat() {
       return api.agentChat(request.text, request.sessionId);
     },
     onSuccess: (response) => {
-      queryClient.invalidateQueries({ queryKey: keys.agentRuns });
       queryClient.invalidateQueries({ queryKey: ["agent", "sessions"] });
       queryClient.invalidateQueries({ queryKey: ["agent", "messages", response.session_id] });
     },
@@ -108,14 +106,6 @@ export function useAgentPositions() {
   return useQuery({
     queryKey: ["agent", "positions"],
     queryFn: api.agentPositions,
-    refetchInterval: 10000,
-  });
-}
-
-export function useAgentRuns(limit = 20) {
-  return useQuery({
-    queryKey: [...keys.agentRuns, limit],
-    queryFn: () => api.agentRuns(limit),
     refetchInterval: 10000,
   });
 }

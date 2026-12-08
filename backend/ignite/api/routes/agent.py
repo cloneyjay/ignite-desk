@@ -1,8 +1,4 @@
-"""Agent endpoints: narrative commentary, run log, knowledge inspection, chat.
-
-The narrative endpoint has no execution path. It cannot change a signal, a
-draft, or a guard; it only explains a stored analysis.
-"""
+"""Agent endpoints: chat, status, config, positions, evaluation, knowledge inspection."""
 
 from __future__ import annotations
 
@@ -18,7 +14,6 @@ from backend.ignite.agent import day_plan
 from backend.ignite.agent import watch as watches
 from backend.ignite.agent.chat_agent import UnifiedChatAgent
 from backend.ignite.agent.config import AgentConfig, AgentConfigPatch, ConfigError
-from backend.ignite.agent.runner import AgentError, AgentOutput, run_skill
 from backend.ignite.agent.tools import _sanitize_for_json
 from backend.ignite.api.deps import get_rt
 from backend.ignite.api.errors import ApiError
@@ -30,102 +25,6 @@ from backend.ignite.store.db import utc_now
 
 router = APIRouter(prefix="/api", tags=["agent"])
 
-NARRATIVE = "analysis_narrative"
-
-
-
-def _analysis_or_404(rt: Runtime, analysis_id: str) -> dict[str, Any]:
-    row = rt.store.get_analysis(analysis_id)
-    if row is None:
-        raise ApiError(404, "analysis_not_found", f"no analysis {analysis_id}")
-    return row
-
-
-@router.get("/analyses/{analysis_id}/narrative")
-def get_narrative(
-    analysis_id: str, rt: Runtime = Depends(get_rt)
-) -> dict[str, Any]:
-    _analysis_or_404(rt, analysis_id)
-    row = rt.store.latest_agent_run(NARRATIVE, analysis_id)
-    if row is None:
-        return {
-            "run_id": None,
-            "skill": NARRATIVE,
-            "subject": analysis_id,
-            "analysis_id": analysis_id,
-            "narrative": None,
-            "provider": None,
-            "model": None,
-            "status": "not_generated",
-            "fallback": False,
-            "created_at": None,
-            "latency_ms": None,
-            "cards": [],
-            "checks": {},
-            "error": "no commentary has been generated for this analysis yet",
-        }
-    return AgentOutput.from_run(row).payload()
-
-
-class NarrativeRequest(BaseModel):
-    refresh: bool = False
-
-
-@router.post("/analyses/{analysis_id}/narrative")
-def create_narrative(
-    analysis_id: str,
-    body: NarrativeRequest | None = None,
-    rt: Runtime = Depends(get_rt),
-) -> dict[str, Any]:
-    _analysis_or_404(rt, analysis_id)
-    try:
-        output = run_skill(
-            rt,
-            NARRATIVE,
-            analysis_id,
-            refresh=bool(body and body.refresh),
-        )
-    except AgentError as exc:
-        raise ApiError(400, "agent_error", str(exc)) from exc
-    return output.payload()
-
-
-@router.get("/agent/runs")
-def recent_runs(
-    limit: int = Query(50, ge=1, le=200), rt: Runtime = Depends(get_rt)
-) -> dict[str, Any]:
-    runs = rt.store.recent_agent_runs(limit)
-    summary = [
-        {
-            "id": run["id"],
-            "created_at": run["created_at"],
-            "skill": run["skill"],
-            "subject": run["subject"],
-            "provider": run["provider"],
-            "model": run["model"],
-            "status": run["status"],
-            "fallback": run["fallback"],
-            "latency_ms": run["latency_ms"],
-            "cards": [card["id"] for card in run.get("cards") or []],
-            "checks": {
-                "ok": (run.get("checks") or {}).get("ok"),
-                "numbers_checked": (run.get("checks") or {}).get("numbers_checked"),
-                "violations": (run.get("checks") or {}).get("violations"),
-            },
-            "narrative": run.get("narrative"),
-            "error": run.get("error"),
-        }
-        for run in runs
-    ]
-    return {"runs": summary, "count": len(summary)}
-
-
-@router.get("/agent/runs/{run_id}")
-def get_run(run_id: str, rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
-    run = rt.store.agent_run(run_id)
-    if run is None:
-        raise ApiError(404, "run_not_found", f"no agent run {run_id}")
-    return {"run": run}
 
 
 @router.get("/knowledge/status")
@@ -158,7 +57,6 @@ def knowledge_cards(
                 "status": card["status"],
                 "priority": card["priority"],
                 "tags": card["tags"],
-                "applies_to": card["applies_to"],
                 "source_path": card["source_path"],
                 "body": card["body"],
             }
@@ -468,7 +366,6 @@ def agent_overview(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
         "decisions": decisions,
         "drafts": drafts,
         "risk": risk,
-        "last_run": (rt.store.recent_agent_runs(1) or [None])[0],
         "guardrails": {
             "kill_switch": rt.kill_switch(),
             "risk": rt.risk_config().__dict__,

@@ -9,7 +9,6 @@ reviewed_by: user48
 priority: 84
 tags: [spread, execution, liquidity]
 facts: [risk.max_spread_atr]
-applies_to: [analysis_narrative]
 max_words: 180
 ---
 

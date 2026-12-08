@@ -71,10 +71,10 @@ export function useEventStream(): StreamStatus {
           if (event.analysis_id) {
             queryClient.invalidateQueries({ queryKey: ["analysis", event.analysis_id] });
           }
-          const side = String(event.side ?? "").toUpperCase();
+          const decision = String(event.decision ?? "").toUpperCase().replace(/_/g, " ");
           push({
-            tone: side === "LONG" ? "ok" : side === "SHORT" ? "warn" : "info",
-            title: `Analysis complete · ${side || "NO TRADE"}`,
+            tone: decision === "LONG" ? "ok" : decision === "SHORT" ? "warn" : "info",
+            title: `Desk decision · ${decision || "none"}`,
             message: `${symbol} ${timeframe}${event.cached ? " · cached" : ""}`,
           });
           break;

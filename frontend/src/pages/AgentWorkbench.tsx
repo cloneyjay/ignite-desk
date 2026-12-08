@@ -205,11 +205,7 @@ function ChatWorkspace({
           <div className="text-center py-16 text-fog text-[12px]">No messages yet. Start a conversation.</div>
         )}
         {messages.data.map((m) => (
-          <MessageBubble
-            key={m.id}
-            message={m}
-            onExecuteDraft={() => submit("execute that trade")}
-          />
+          <MessageBubble key={m.id} message={m} />
         ))}
         {chat.isPending && chat.variables && (
           <MessageBubble message={{ id: "pending", role: "user", content: typeof chat.variables === "string" ? chat.variables : chat.variables.text } as AgentMessage} />
@@ -244,130 +240,15 @@ function ChatWorkspace({
   );
 }
 
-function MessageBubble({
-  message,
-  onExecuteDraft,
-}: {
-  message: AgentMessage;
-  onExecuteDraft?: (draftId: string) => void;
-}) {
+function MessageBubble({ message }: { message: AgentMessage }) {
   const user = message.role === "user";
-
-  // Tool result bubbles with structured analysis/execution data
-  if (message.role === "tool" && message.tool_result) {
-    const result = message.tool_result as Record<string, unknown>;
-    if ((result as { kind?: string }).kind === "analysis") {
-      return (
-        <AnalysisBubble
-          result={result as unknown as AnalysisResult}
-          onExecuteDraft={onExecuteDraft}
-        />
-      );
-    }
-    if ((result as { kind?: string }).kind === "execution") {
-      return <ExecutionBubble result={result as unknown as ExecutionResultUI} />;
-    }
-  }
-
-  if (message.role === "tool") {
-    // Hide raw tool call rows to keep chat clean; structured analysis/execution
-    // bubbles are rendered above. Generic tool calls are logged in the Tools tab.
-    return null;
-  }
+  // Tool rows are logged in the Tools tab; the chat shows the conversation.
+  if (message.role === "tool") return null;
 
   return (
     <article className={`w-fit max-w-[88%] rounded-xl border px-4 py-3 ${user ? "ml-auto border-gold-500/25 bg-gold-500/[0.08]" : "border-line/70 bg-ink-850/70"}`}>
       {user && <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-fog">You</div>}
       <div className="text-[12px] leading-relaxed text-paper/90">{renderMarkdown(message.content)}</div>
-    </article>
-  );
-}
-
-interface AnalysisResult {
-  kind: string;
-  symbol: string;
-  timeframe: string;
-  signal: string;
-  p_up: number;
-  edge_atr: number;
-  draft_id: string | null;
-  rationale: string;
-}
-
-interface ExecutionResultUI {
-  kind: string;
-  draft_id: string;
-  ok: boolean;
-  ticket: string | null;
-  fill_price: number | null;
-  detail: string;
-  blocked: boolean | null;
-  block_reason: string | null;
-}
-
-function AnalysisBubble({
-  result,
-  onExecuteDraft,
-}: {
-  result: AnalysisResult;
-  onExecuteDraft?: (draftId: string) => void;
-}) {
-  const side = result.signal;
-  const tone = side === "LONG" ? "long" : side === "SHORT" ? "short" : "neutral";
-  const hasDraft = !!result.draft_id;
-
-  return (
-    <article className="w-fit max-w-[88%] rounded-xl border px-4 py-3 border-line/70 bg-ink-850/70">
-      <div className="mb-2 flex flex-wrap items-center gap-1.5">
-        <Badge tone={tone}>{side}</Badge>
-        <Badge tone="neutral">{result.timeframe}</Badge>
-        <Badge tone="neutral">p_up {result.p_up.toFixed(2)}</Badge>
-        <Badge tone={result.edge_atr >= 0 ? "long" : "short"}>edge {result.edge_atr >= 0 ? "+" : ""}{result.edge_atr.toFixed(2)} ATR</Badge>
-      </div>
-      <div className="text-[12px] leading-relaxed text-paper/90 mb-2">{renderMarkdown(result.rationale)}</div>
-      {hasDraft && (
-        <div className="flex items-center justify-between gap-3 border-t border-line/60 pt-2">
-          <div className="font-mono text-[10px] text-fog">draft {result.draft_id?.slice(0,8)}… • {side}</div>
-          {onExecuteDraft && (
-            <button
-              onClick={() => onExecuteDraft(result.draft_id!)}
-              className="text-[10px] font-medium uppercase tracking-wide text-gold-400 hover:text-gold-300"
-            >
-              Execute
-            </button>
-          )}
-        </div>
-      )}
-    </article>
-  );
-}
-
-function ExecutionBubble({
-  result,
-}: {
-  result: ExecutionResultUI;
-}) {
-  const tone = result.ok ? "long" : result.blocked ? "short" : "neutral";
-
-  return (
-    <article className="w-fit max-w-[88%] rounded-xl border px-4 py-3 border-line/70 bg-ink-850/70">
-      <div className="mb-1 flex items-center gap-2">
-        <Badge tone={tone}>
-          {result.ok ? "FILLED" : result.blocked ? "BLOCKED" : "EXECUTION"}
-        </Badge>
-        <span className="text-[10px] text-fog">{result.detail}</span>
-      </div>
-      {(result.ticket || result.fill_price != null) && (
-        <div className="font-mono text-[10px] text-fog flex flex-wrap gap-x-3 gap-y-0.5">
-          {result.ticket && <span>ticket {result.ticket}</span>}
-          {result.fill_price != null && <span>fill {result.fill_price}</span>}
-        </div>
-      )}
-      {result.blocked && result.block_reason && (
-        <div className="mt-2 rounded border border-short/30 bg-short/[0.06] p-2">
-          <div className="text-[10px] text-short">{result.block_reason}</div>
-        </div>
-      )}
     </article>
   );
 }

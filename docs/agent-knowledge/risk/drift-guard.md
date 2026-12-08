@@ -9,7 +9,6 @@ reviewed_by: user48
 priority: 92
 tags: [drift, entry, discipline]
 facts: [risk.max_drift_atr]
-applies_to: [analysis_narrative]
 max_words: 180
 ---
 

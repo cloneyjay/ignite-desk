@@ -1,15 +1,19 @@
 import { useEffect, useState } from "react";
 
-import { useDraft, useNarrative, useGenerateNarrative } from "../hooks/useApi";
-import type { Analysis, Draft, Job, Narrative } from "../lib/types";
+import { useDraft } from "../hooks/useApi";
+import type { Analysis, DeskDecision, Draft, Job } from "../lib/types";
 import { dateTime, money, number, percent, price } from "../lib/format";
 import { Badge, Button, EmptyState, ProgressBar, Row, Spinner } from "./ui";
 import { AlertIcon, BoltIcon, CheckIcon, RefreshIcon, XIcon, BrainIcon, ChevronLeftIcon, ChevronRightIcon } from "./icons";
 
-function signalTone(side: string): "long" | "short" | "neutral" {
-  if (side === "long") return "long";
-  if (side === "short") return "short";
+function actionTone(action: string | undefined): "long" | "short" | "neutral" {
+  if (action === "LONG") return "long";
+  if (action === "SHORT") return "short";
   return "neutral";
+}
+
+function edgeTone(edgeAtr: number): "long" | "short" | "neutral" {
+  return edgeAtr > 0 ? "long" : edgeAtr < 0 ? "short" : "neutral";
 }
 
 export default function AnalysisDrawer({
@@ -17,24 +21,18 @@ export default function AnalysisDrawer({
   job,
   onClose,
   onExecute,
-  onRefreshDraft,
   onReanalyse,
-  refreshing,
   analysing,
 }: {
   analysis: Analysis | null;
   job: Job | null;
   onClose: () => void;
   onExecute: (draftId: string) => void;
-  onRefreshDraft: () => void;
   onReanalyse: () => void;
-  refreshing: boolean;
   analysing: boolean;
 }) {
   const draft: Draft | null = analysis?.draft ?? null;
   const live = useDraft(draft?.id ?? null, Boolean(draft));
-  const narrative = useNarrative(analysis?.id ?? null);
-  const generateNarrative = useGenerateNarrative();
   const active = live.data?.draft ?? draft;
   const [now, setNow] = useState(() => Date.now());
   const [isRetracted, setIsRetracted] = useState(() =>
@@ -55,11 +53,6 @@ export default function AnalysisDrawer({
     : 0;
   const running = job?.status === "running" || job?.status === "queued";
   const executable = Boolean(active?.executable && remaining > 0 && !active?.blocked);
-
-  const handleGenerateNarrative = (refresh = false) => {
-    if (!analysis?.id) return;
-    generateNarrative.mutate({ analysisId: analysis.id, refresh });
-  };
 
   const drawerWidth = isRetracted ? 60 : 540;
 
@@ -92,18 +85,18 @@ export default function AnalysisDrawer({
           <div className="min-w-0">
             <div className="eyebrow flex items-center gap-2">
               <BoltIcon className="h-3.5 w-3.5 text-gold-500" />
-              Deterministic analysis
+              Desk decision
             </div>
             <div className="mt-1 flex items-center gap-2">
               <h2 className="truncate text-[15px] font-semibold leading-none text-paper">
                 {analysis ? `${analysis.symbol} · ${analysis.timeframe}` : "Analysis"}
               </h2>
-              {analysis ? <Badge tone="gold">{analysis.signal.version}</Badge> : null}
+              {analysis?.decision?.model ? <Badge tone="gold">{analysis.decision.model}</Badge> : null}
             </div>
             <p className="mt-1.5 text-[11px] leading-snug text-fog">
               {analysis
                 ? `last closed bar ${dateTime(analysis.last_bar_time)} · ${analysis.samples} paths · horizon ${analysis.horizon}`
-                : "Deterministic forecast, no LLM in the numbers."}
+                : "Kronos measures, the agent decides, you confirm."}
             </p>
           </div>
           <button
@@ -120,54 +113,12 @@ export default function AnalysisDrawer({
             <RunningPanel job={job as Job} />
           ) : !analysis ? (
             <EmptyState
-              title="No analysis for this bar"
-              message="Pick a timeframe and press Analyse. The result is cached per closed bar."
+              title="No decision for this bar"
+              message="Pick a timeframe and press Analyse. Kronos measures the last closed bar, then the agent decides."
             />
           ) : (
             <div className="space-y-5">
-              <SignalHeader analysis={analysis} />
-
-              <section>
-                <SectionTitle>Forecast</SectionTitle>
-                <div className="grid grid-cols-3 gap-2">
-                  <Mini label="p up" value={percent(analysis.signal.p_up)} tone={signalTone(analysis.signal.side)} />
-                  <Mini
-                    label="expected"
-                    value={`${analysis.signal.edge >= 0 ? "+" : "−"}${number(Math.abs(analysis.signal.edge), 2)}`}
-                    hint="USD per ounce"
-                  />
-                  <Mini
-                    label="edge"
-                    value={`${number(analysis.signal.edge_atr, 2)} ATR`}
-                    tone={signalTone(analysis.signal.side)}
-                  />
-                  <Mini label="dispersion" value={number(analysis.signal.dispersion, 2)} />
-                  <Mini label="ATR" value={number(analysis.features.atr, 2)} />
-                  <Mini label="spread" value={`${number(analysis.features.spread_points, 0)} pts`} />
-                </div>
-              </section>
-
-              <section>
-                <SectionTitle>Why</SectionTitle>
-                <div className="space-y-1.5">
-                  {analysis.signal.reasons.map((reason) => (
-                    <div
-                      key={reason}
-                      className="flex items-start gap-2 border border-line/50 border-l-2 border-l-line bg-ink-950/40 px-3 py-2 text-[11.5px] text-paper/80"
-                    >
-                      {analysis.signal.side === "none" ? (
-                        <AlertIcon className="mt-0.5 h-3 w-3 shrink-0 text-warn" />
-                      ) : (
-                        <CheckIcon className="mt-0.5 h-3 w-3 shrink-0 text-long" />
-                      )}
-                      {reason}
-                    </div>
-                  ))}
-                  {analysis.signal.reasons.length === 0 ? (
-                    <div className="text-[12px] text-fog">No rule notes were recorded.</div>
-                  ) : null}
-                </div>
-              </section>
+              <DecisionPanel decision={analysis.decision} onReanalyse={onReanalyse} analysing={analysing} />
 
               {active ? (
                 <DraftPanel
@@ -176,37 +127,53 @@ export default function AnalysisDrawer({
                   remaining={remaining}
                   executable={executable}
                   onExecute={() => onExecute(active.id)}
-                  onRefresh={onRefreshDraft}
-                  refreshing={refreshing}
+                  onReanalyse={onReanalyse}
+                  analysing={analysing}
                 />
-              ) : (
-                <EmptyState
-                  title="No draft order"
-                  message="The rule returned NO TRADE for this bar. Nothing to size, nothing to send."
-                  action={
-                    <Button variant="secondary" onClick={onReanalyse} loading={analysing}>
-                      <RefreshIcon className="h-3.5 w-3.5" /> Re-analyse
-                    </Button>
-                  }
-                />
-              )}
+              ) : null}
 
-              <NarrativePanel
-                analysis={analysis}
-                narrative={narrative.data ?? null}
-                loading={narrative.isLoading}
-                generating={generateNarrative.isPending}
-                onGenerate={handleGenerateNarrative}
-              />
+              <section>
+                <SectionTitle>Kronos forecast — evidence, not a verdict</SectionTitle>
+                <div className="grid grid-cols-3 gap-2">
+                  <Mini label="p up" value={percent(analysis.forecast.p_up)} tone={edgeTone(analysis.forecast.edge_atr)} />
+                  <Mini
+                    label="mean path"
+                    value={`${analysis.forecast.edge >= 0 ? "+" : "−"}${number(Math.abs(analysis.forecast.edge), 2)}`}
+                    hint="price change to the mean path end"
+                  />
+                  <Mini
+                    label="edge"
+                    value={`${number(analysis.forecast.edge_atr, 2)} ATR`}
+                    tone={edgeTone(analysis.forecast.edge_atr)}
+                  />
+                  <Mini label="dispersion" value={number(analysis.forecast.dispersion, 2)} />
+                  <Mini label="ATR" value={number(analysis.features.atr, 2)} />
+                  <Mini label="spread" value={`${number(analysis.features.spread_points, 0)} pts`} />
+                </div>
+                {analysis.forecast.notes.length ? (
+                  <ul className="mt-2 space-y-1">
+                    {analysis.forecast.notes.map((note) => (
+                      <li key={note} className="border-l-2 border-l-line bg-ink-950/40 px-3 py-1.5 text-[11.5px] text-paper/75">
+                        {note}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </section>
 
               <footer className="space-y-1 border-t border-line/60 pt-3">
-                <Row label="Model" value={analysis.model_id} />
+                <Row label="Forecast model" value={analysis.model_id} />
                 <Row label="Inference" value={`${number(analysis.infer_s, 2)} s`} />
-                <Row label="Signal / risk" value={`${analysis.signal.version} · ${analysis.risk_version}`} />
-                <Row label="Analysed" value={dateTime(analysis.created_at)} />
+                {analysis.decision ? (
+                  <Row
+                    label="Decided by"
+                    value={`${analysis.decision.provider ?? "?"} · ${analysis.decision.model ?? "?"}`}
+                  />
+                ) : null}
+                <Row label="Measured" value={dateTime(analysis.created_at)} />
                 <div className="pt-2 text-[10.5px] leading-relaxed text-fog/70">
-                  Numbers come from the deterministic graph. Commentary, once enabled, is
-                  labelled separately and can never change an order.
+                  The agent decided here with read and draft tools only: it cannot send an
+                  order from the dashboard. You confirm, and every desk guard re-checks at send time.
                 </div>
               </footer>
             </div>
@@ -226,7 +193,7 @@ export default function AnalysisDrawer({
           <div className="relative group">
             <BrainIcon className="h-5 w-5 text-gold-400" />
             <span className="absolute left-full top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap border border-line bg-ink-900 px-2 py-1 font-mono text-[9px] uppercase tracking-[0.08em] text-fog opacity-0 invisible transition-all group-hover:visible group-hover:opacity-100">
-              AI Commentary
+              Decision
             </span>
           </div>
           <div className="relative group">
@@ -253,140 +220,118 @@ export default function AnalysisDrawer({
   );
 }
 
-function NarrativePanel({
-  analysis,
-  narrative,
-  loading,
-  generating,
-  onGenerate,
+function DecisionPanel({
+  decision,
+  onReanalyse,
+  analysing,
 }: {
-  analysis: Analysis;
-  narrative: Narrative | null;
-  loading: boolean;
-  generating: boolean;
-  onGenerate: (refresh?: boolean) => void;
+  decision: DeskDecision | null;
+  onReanalyse: () => void;
+  analysing: boolean;
 }) {
-  if (!analysis) return null;
-
-  const notGenerated = narrative?.status === "not_generated" || narrative?.narrative === null;
-
-  if (notGenerated && !loading && !generating) {
+  if (!decision) {
     return (
-      <section>
-        <SectionTitle>AI commentary — non-binding</SectionTitle>
-        <div className="border border-line/60 bg-ink-950/40 p-4">
-          <p className="mb-3 text-[11.5px] leading-relaxed text-fog">
-            The deterministic engine has produced the forecast, signal and draft above.
-            This section adds a short desk note written by the LLM — it cannot change any
-            number, override a block, or execute a trade.
-          </p>
-          <Button
-            variant="secondary"
-            onClick={() => onGenerate(false)}
-            loading={generating}
-            className="w-full"
-          >
-            <BrainIcon className="h-3.5 w-3.5 mr-2" />
-            Generate commentary
+      <EmptyState
+        title="No decision yet"
+        message="Kronos measured this bar, but the agent has not decided on it. Ask it again."
+        action={
+          <Button variant="secondary" onClick={onReanalyse} loading={analysing}>
+            <RefreshIcon className="h-3.5 w-3.5" /> Re-analyse
           </Button>
-        </div>
-      </section>
+        }
+      />
     );
   }
-
-  if (loading || generating) {
-    return (
-      <section>
-        <SectionTitle>AI commentary — non-binding</SectionTitle>
-        <div className="border border-gold-500/25 border-l-2 border-l-gold-500 bg-gold-500/[0.05] p-4">
-          <div className="flex items-center gap-2">
-            <Spinner className="h-4 w-4" />
-            <span className="text-[11.5px] text-gold-300">
-              {loading ? "Loading commentary…" : "Generating commentary…"}
-            </span>
+  const tone = actionTone(decision.action);
+  const proposed = decision.status?.startsWith("proposed");
+  return (
+    <section className="space-y-3">
+      <div
+        className={`flex items-center justify-between border border-l-2 px-4 py-3.5 ${
+          tone === "long"
+            ? "border-long/30 border-l-long bg-long/[0.06]"
+            : tone === "short"
+            ? "border-short/30 border-l-short bg-short/[0.06]"
+            : "border-line border-l-line bg-ink-950/50"
+        }`}
+      >
+        <div>
+          <div className="text-micro font-semibold uppercase tracking-[0.14em] text-text-muted">
+            The agent's decision
+          </div>
+          <div
+            className={`mt-1 font-mono text-[24px] font-bold leading-none ${
+              tone === "long" ? "text-long" : tone === "short" ? "text-short" : "text-paper/70"
+            }`}
+          >
+            {decision.action.replace(/_/g, " ")}
           </div>
         </div>
-      </section>
-    );
-  }
-
-  if (narrative && narrative.narrative) {
-    const isFallback = narrative.provider === "template" || narrative.fallback;
-    const cards = narrative.cards ?? [];
-    const checks = narrative.checks ?? {};
-
-    return (
-      <section>
-        <SectionTitle>AI commentary — non-binding</SectionTitle>
-        <div className="border border-line/60 bg-ink-950/40 p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <BrainIcon className="h-4 w-4 text-gold-500" />
-              <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-paper">Commentary</span>
-              {isFallback && (
-                <Badge tone="warn" className="text-[9px]">
-                  Template (model unavailable)
-                </Badge>
-              )}
-              {!isFallback && (
-                <Badge tone="gold" className="text-[9px]">
-                  {narrative.provider}
-                </Badge>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onGenerate(true)}
-                loading={generating}
-              >
-                <RefreshIcon className="h-3.5 w-3.5" />
-                Regenerate
-              </Button>
-            </div>
+        <div className="text-right">
+          <div className="text-micro font-semibold uppercase tracking-[0.14em] text-text-muted">
+            Conviction
           </div>
-
-          <p className="text-[12px] text-paper/90 leading-relaxed mb-3 whitespace-pre-wrap">
-            {narrative.narrative}
-          </p>
-
-          {isFallback && (
-            <p className="text-[10.5px] text-fog/70 mb-3">
-              The model was unavailable or its output failed numeric validation. A
-              deterministic template was used instead.
-            </p>
-          )}
-
-          <div className="space-y-1 text-[10.5px] text-fog/60">
-            <Row
-              label="Provider"
-              value={
-                narrative.provider === "template"
-                  ? "deterministic template"
-                  : `${narrative.provider} · ${narrative.model ?? "?"}`
-              }
-            />
-            <Row label="Generated" value={dateTime(narrative.created_at)} />
-            {narrative.latency_ms && (
-              <Row label="Latency" value={`${narrative.latency_ms} ms`} />
-            )}
-            {cards.length > 0 && (
-              <Row
-                label="Desk notes"
-                value={cards.map((c) => c.id).join(", ")}
-              />
-            )}
-            {checks.numbers_checked && (
-              <Row label="Numbers checked" value={checks.numbers_checked.toString()} />
-            )}
+          <div className="mt-1 font-mono text-[18px] tabular-nums text-paper">
+            {decision.conviction == null ? "—" : percent(decision.conviction, 0)}
           </div>
         </div>
-      </section>
-    );
-  }
+      </div>
 
-  return null;
+      {decision.thesis ? (
+        <p className="whitespace-pre-wrap text-[12px] leading-relaxed text-paper/90">{decision.thesis}</p>
+      ) : null}
+
+      {decision.status && !decision.executed ? (
+        <div
+          className={`flex items-start gap-2 border border-l-2 px-3 py-2 text-[11.5px] ${
+            proposed
+              ? "border-gold-500/25 border-l-gold-500 bg-gold-500/[0.05] text-gold-300"
+              : "border-warn/30 border-l-warn bg-warn/[0.05] text-warn"
+          }`}
+        >
+          {proposed ? <CheckIcon className="mt-0.5 h-3 w-3 shrink-0" /> : <AlertIcon className="mt-0.5 h-3 w-3 shrink-0" />}
+          <span>{proposed ? "Proposed: confirm the draft below to send it." : decision.status}</span>
+        </div>
+      ) : null}
+
+      <List title="Evidence" items={decision.evidence} />
+      <List title="Invalidate if" items={decision.invalidate_if} />
+      {decision.plan ? (
+        <div>
+          <SectionTitle>Day plan</SectionTitle>
+          <p className="text-[11.5px] leading-relaxed text-paper/80">{decision.plan}</p>
+        </div>
+      ) : null}
+      {decision.watch && (decision.watch.above != null || decision.watch.below != null) ? (
+        <Row
+          label="Watch"
+          value={[
+            decision.watch.above != null ? `above ${price(decision.watch.above)}` : null,
+            decision.watch.below != null ? `below ${price(decision.watch.below)}` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        />
+      ) : null}
+      <Row label="Decided" value={`${dateTime(decision.created_at)} · ${decision.source ?? "?"}`} />
+    </section>
+  );
+}
+
+function List({ title, items }: { title: string; items: string[] }) {
+  if (!items.length) return null;
+  return (
+    <div>
+      <SectionTitle>{title}</SectionTitle>
+      <ul className="space-y-1">
+        {items.map((item) => (
+          <li key={item} className="border-l-2 border-l-line bg-ink-950/40 px-3 py-1.5 text-[11.5px] text-paper/80">
+            {item}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
@@ -394,48 +339,6 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
     <h3 className="mb-2 text-micro font-semibold uppercase tracking-[0.14em] text-text-muted">
       {children}
     </h3>
-  );
-}
-
-function SignalHeader({ analysis }: { analysis: Analysis }) {
-  const tone = signalTone(analysis.signal.side);
-  const label =
-    analysis.signal.side === "long"
-      ? "LONG"
-      : analysis.signal.side === "short"
-      ? "SHORT"
-      : "NO TRADE";
-  return (
-    <div
-      className={`flex items-center justify-between border border-l-2 px-4 py-3.5 ${
-        tone === "long"
-          ? "border-long/30 border-l-long bg-long/[0.06]"
-          : tone === "short"
-          ? "border-short/30 border-l-short bg-short/[0.06]"
-          : "border-line border-l-line bg-ink-950/50"
-      }`}
-    >
-      <div>
-        <div className="text-micro font-semibold uppercase tracking-[0.14em] text-text-muted">
-          Signal
-        </div>
-        <div
-          className={`mt-1 font-mono text-[24px] font-bold leading-none ${
-            tone === "long" ? "text-long" : tone === "short" ? "text-short" : "text-paper/70"
-          }`}
-        >
-          {label}
-        </div>
-      </div>
-      <div className="text-right">
-        <div className="text-micro font-semibold uppercase tracking-[0.14em] text-text-muted">
-          Confidence
-        </div>
-        <div className="mt-1 font-mono text-[18px] tabular-nums text-paper">
-          {percent(analysis.signal.p_up, 0)}
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -497,16 +400,16 @@ function DraftPanel({
   remaining,
   executable,
   onExecute,
-  onRefresh,
-  refreshing,
+  onReanalyse,
+  analysing,
 }: {
   draft: Draft;
   analysis: Analysis;
   remaining: number;
   executable: boolean;
   onExecute: () => void;
-  onRefresh: () => void;
-  refreshing: boolean;
+  onReanalyse: () => void;
+  analysing: boolean;
 }) {
   const atr = analysis.features.atr || 1;
   const checks = draft.checks ?? [];
@@ -515,7 +418,7 @@ function DraftPanel({
   return (
     <section>
       <div className="mb-2 flex items-center justify-between">
-        <SectionTitle>Draft order</SectionTitle>
+        <SectionTitle>The agent's draft</SectionTitle>
         <span
           className={`font-mono text-[11px] ${
             remaining <= 0 ? "text-short" : remaining < 20 ? "text-warn" : "text-fog"
@@ -583,15 +486,15 @@ function DraftPanel({
           >
             Execute {draft.side === "long" ? "buy" : "sell"}
           </Button>
-          <Button variant="secondary" onClick={onRefresh} loading={refreshing}>
+          <Button variant="secondary" onClick={onReanalyse} loading={analysing}>
             <RefreshIcon className="h-3.5 w-3.5" />
-            Refresh
+            Re-analyse
           </Button>
         </div>
         {!executable && !draft.blocked ? (
           <div className="mt-2 text-[11px] leading-snug text-short">
             {remaining <= 0
-              ? "The draft expired. Refresh to re-price it against the live market."
+              ? "The draft expired. Re-analyse: the agent decides again on the live market."
               : failures.length
               ? `Blocked by: ${failures.map((check) => check.code.replace(/_/g, " ")).join(", ")}.`
               : "Not executable right now."}

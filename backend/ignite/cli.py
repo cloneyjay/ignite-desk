@@ -23,7 +23,6 @@ from backend.ignite.llm import LLMClient
 from backend.ignite.market.time import Clock
 from backend.ignite.mcp.client import MCPClient, MCPError
 from backend.ignite.store.db import Store
-from backend.ignite.validation.walkforward import run_walk_forward
 
 
 def _account_equity(mcp: MCPClient) -> float:
@@ -128,7 +127,6 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
             return 2
         print(f"{card.title}  [{card.id} v{card.version} {card.status}]")
         print(f"scope {card.scope}  layer {card.layer}  priority {card.priority}")
-        print(f"skills {', '.join(card.applies_to)}")
         print(f"source {card.source_path}")
         print()
         print(render_card(card, _dev_facts()))
@@ -150,6 +148,7 @@ def cmd_knowledge(args: argparse.Namespace) -> int:
 
 
 def cmd_analyse(args: argparse.Namespace) -> int:
+    """Kronos measurement for one symbol: numbers only, no side (the LLM decides)."""
     settings = load_settings()
     client = ForecastClient(settings.kronos_worker_url)
     try:
@@ -164,29 +163,18 @@ def cmd_analyse(args: argparse.Namespace) -> int:
 
     try:
         with MCPClient(settings.mcp.url, settings.mcp.headers, settings.mcp.timeout_s) as mcp:
-            clock = Clock.from_mcp(mcp)
-            equity = _account_equity(mcp)
             result = run_analysis(
                 mcp,
-                clock,
+                Clock.from_mcp(mcp),
                 client,
                 args.symbol,
                 args.tf,
-                equity,
                 horizon=args.horizon,
                 samples=args.samples,
-                risk_config=RiskConfig(max_drift_atr=settings.max_drift_atr),
             )
-
             if args.save:
                 store = Store(settings.db_path)
-                store.save_analysis(result, settings.draft_ttl_s)
-                store.snapshot_equity(
-                    float(mcp.call_tool("get_trading_account_info")["account"]["balance"]),
-                    equity,
-                    0.0,
-                    0.0,
-                )
+                store.save_analysis(result)
                 store.close()
     except (MCPError, RuntimeError, ValueError) as exc:
         print(f"analysis failed: {exc}", file=sys.stderr)
@@ -194,6 +182,7 @@ def cmd_analyse(args: argparse.Namespace) -> int:
     finally:
         client.close()
 
+    f, st = result.features, result.stats
     if args.json:
         payload = {
             "analysis_id": result.analysis_id,
@@ -205,28 +194,18 @@ def cmd_analyse(args: argparse.Namespace) -> int:
             "samples": result.samples,
             "horizon": result.horizon,
             "features": {
-                "last_close": result.features.last_close,
-                "atr": result.features.atr,
-                "trend": result.features.trend,
-                "spread_points": result.features.spread_points,
+                "last_close": f.last_close,
+                "atr": f.atr,
+                "trend": f.trend,
+                "spread_points": f.spread_points,
             },
-            "signal": {
-                "side": result.signal.side,
-                "p_up": result.signal.p_up,
-                "edge": result.signal.edge,
-                "edge_atr": result.signal.edge_atr,
-                "reasons": list(result.signal.reasons),
-            },
-            "draft": None if result.draft is None else result.draft.__dict__,
+            "forecast": st.__dict__,
+            "notes": list(result.notes),
         }
         print(json.dumps(payload, indent=2, default=str))
         return 0
 
-    f = result.features
-    s = result.signal
-    median = np.median(result.paths[:, -1])
-    p10, p90 = np.percentile(result.paths[:, -1], [10, 90])
-
+    p10, median, p90 = np.percentile(result.paths[:, -1], [10, 50, 90])
     print(f"Ignite Desk  |  {result.symbol} {result.timeframe}  |  {result.created_at}")
     print(f"bars         {len(result.bars)} closed   "
           f"{result.bars['time'].iloc[0]} -> {result.last_bar_time} UTC")
@@ -234,21 +213,12 @@ def cmd_analyse(args: argparse.Namespace) -> int:
           f"spread {f.spread_points:.0f} pts   trend {f.trend}")
     print(f"forecast     {result.samples} paths x {result.horizon} bars   "
           f"{result.model_id.split('/')[-1]}   {result.infer_s:.1f}s")
-    print(f"distribution p_up {s.p_up:.2f}   edge {s.edge:+.2f} ({s.edge_atr:+.2f} ATR)   "
-          f"target {median:.2f}  p10 {p10:.2f}  p90 {p90:.2f}")
-    print(f"signal       {s.side.upper()}")
-    if s.side == "none":
-        for reason in s.reasons:
-            print(f"  why        {reason}")
-    if result.draft is not None:
-        d = result.draft
-        print(f"draft        {d.lots:g} lots   entry ~{d.reference_price:.2f}   "
-              f"SL {d.sl:.2f}   TP {d.tp:.2f}")
-        print(f"risk         {d.risk_usd:.2f} USD ({d.risk_pct:.3%})   R:R {d.rr:.2f}")
-        if d.blocked:
-            print(f"blocked      {d.block_reason}")
+    print(f"distribution p_up {st.p_up:.2f}   edge {st.edge:+.2f} ({st.edge_atr:+.2f} ATR)   "
+          f"median {median:.2f}  p10 {p10:.2f}  p90 {p90:.2f}")
+    for note in result.notes:
+        print(f"  note       {note}")
     if args.save:
-        print(f"saved        analysis {result.analysis_id[:12]}  draft {result.draft_id}")
+        print(f"saved        analysis {result.analysis_id[:12]}")
     return 0
 
 
@@ -280,43 +250,8 @@ def main() -> int:
     knowledge_sub.add_parser("reload", help="load the card directory into SQLite")
     p_knowledge.set_defaults(func=cmd_knowledge)
 
-    p_wf = sub.add_parser("walkforward", help="run walk-forward validation")
-    p_wf.add_argument("--symbol", default="XAUUSD")
-    p_wf.add_argument("--tf", default="M15", choices=["M5", "M15", "M30", "H1"])
-    p_wf.add_argument("--days", type=int, default=180)
-    p_wf.set_defaults(func=cmd_walkforward)
-
     args = parser.parse_args()
     return args.func(args)
-
-
-def cmd_walkforward(args: argparse.Namespace) -> int:
-    settings = load_settings()
-    client = ForecastClient(settings.kronos_worker_url)
-    try:
-        health = client.health()
-        if not health.get("ready"):
-            print("kronos worker is not ready", file=sys.stderr)
-            return 2
-    except ForecastError as exc:
-        print(f"kronos worker unreachable: {exc}", file=sys.stderr)
-        print("start it with: python -m backend.ignite.forecasting.worker", file=sys.stderr)
-        return 2
-
-    try:
-        with MCPClient(settings.mcp.url, settings.mcp.headers, settings.mcp.timeout_s) as mcp:
-            clock = Clock.from_mcp(mcp)
-            run_walk_forward(
-                symbol=args.symbol,
-                timeframe=args.tf,
-                days_back=args.days,
-            )
-    except (MCPError, RuntimeError, ValueError) as exc:
-        print(f"walk-forward failed: {exc}", file=sys.stderr)
-        return 1
-    finally:
-        client.close()
-    return 0
 
 
 if __name__ == "__main__":

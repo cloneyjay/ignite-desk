@@ -9,7 +9,6 @@ reviewed_by: user48
 priority: 86
 tags: [expectancy, r-multiple, discipline]
 facts: [risk.min_rr]
-applies_to: [analysis_narrative]
 max_words: 180
 ---
 

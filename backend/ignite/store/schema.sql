@@ -167,28 +167,6 @@ CREATE INDEX IF NOT EXISTS idx_knowledge_scope
 CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_cards_fts
     USING fts5(id UNINDEXED, title, tags, body);
 
-CREATE TABLE IF NOT EXISTS agent_runs (
-    id              TEXT PRIMARY KEY,
-    created_at      TEXT NOT NULL,
-    skill           TEXT NOT NULL,
-    subject         TEXT,
-    provider        TEXT NOT NULL,
-    model           TEXT,
-    status          TEXT NOT NULL,
-    fallback        INTEGER NOT NULL DEFAULT 0,
-    latency_ms      INTEGER,
-    prompt_tokens   INTEGER,
-    completion_tokens INTEGER,
-    cards_json      TEXT NOT NULL,
-    checks_json     TEXT NOT NULL,
-    input_json      TEXT NOT NULL,
-    output_json     TEXT,
-    narrative       TEXT,
-    error           TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_agent_runs_subject
-    ON agent_runs (skill, subject, created_at);
 
 -- ---------------------------------------------------------------------------
 -- Agent autonomous trading: configuration, decisions, positions, symbol config
@@ -291,6 +269,7 @@ CREATE INDEX IF NOT EXISTS idx_agent_positions_managed
 -- Tables of removed features (never-used memory layers, per-symbol config,
 -- the Strategies feature). All were empty; dropped so old databases match.
 DROP TABLE IF EXISTS agent_symbol_config;
+DROP TABLE IF EXISTS agent_runs;
 DROP TABLE IF EXISTS scratchpad;
 DROP TABLE IF EXISTS episodic_memory;
 DROP TABLE IF EXISTS semantic_memory;

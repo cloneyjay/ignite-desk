@@ -226,14 +226,34 @@ export interface Features {
   [key: string]: number | string | null;
 }
 
-export interface Signal {
-  side: Side;
+/** Kronos measurement: evidence for the LLM, never a side. */
+export interface Forecast {
   p_up: number;
   edge: number;
   edge_atr: number;
   dispersion: number;
-  reasons: string[];
+  notes: string[];
   version: string;
+}
+
+/** The LLM's journaled decision for this analysis (dashboard or cycle). */
+export interface DeskDecision {
+  id: string;
+  created_at: string;
+  action: string;
+  conviction: number | null;
+  thesis: string | null;
+  evidence: string[];
+  invalidate_if: string[];
+  plan: string | null;
+  watch: { above?: number | null; below?: number | null; note?: string | null } | null;
+  draft_id: string | null;
+  source: string | null;
+  model: string | null;
+  provider: string | null;
+  tools_used: string[];
+  status: string | null;
+  executed: boolean;
 }
 
 export interface Analysis {
@@ -248,8 +268,8 @@ export interface Analysis {
   model_id: string;
   infer_s: number;
   features: Features;
-  signal: Signal;
-  risk_version: string;
+  forecast: Forecast;
+  decision: DeskDecision | null;
   draft: Draft | null;
   paths?: number[][];
 }
@@ -257,38 +277,6 @@ export interface Analysis {
 export interface DraftDetail {
   draft: Draft;
   analysis: Analysis | null;
-}
-
-export interface NarrativeCard {
-  id: string;
-  title: string;
-  version: number;
-  scope: string;
-}
-
-export interface Narrative {
-  run_id: string | null;
-  skill: string;
-  subject: string | null;
-  analysis_id: string | null;
-  narrative: string | null;
-  provider: "nim" | "local" | "extra" | "template" | string | null;
-  model: string | null;
-  status: "ok" | "fallback" | "error" | "not_generated" | string;
-  fallback: boolean;
-  created_at: string | null;
-  latency_ms: number | null;
-  cards: NarrativeCard[];
-  checks: {
-    ok?: boolean;
-    numbers_checked?: number;
-    violations?: { token: string; context: string }[];
-    style_issues?: string[];
-    template?: boolean;
-    provider_errors?: string[];
-    rejected_text?: string | null;
-  };
-  error: string | null;
 }
 
 export interface ConfirmResult {
@@ -494,7 +482,6 @@ export interface AgentOverview {
     draft_id: string | null;
   }>;
   drafts: Array<Record<string, unknown>>;
-  last_run: AgentRunSummary | null;
   guardrails: {
     kill_switch: boolean;
     risk: Record<string, number>;
@@ -614,25 +601,6 @@ export interface AgentChatResponse {
   tool_calls: AgentToolCall[];
 }
 
-export interface AgentRunSummary {
-  id: string;
-  created_at: string;
-  skill: string;
-  subject: string | null;
-  provider: string | null;
-  model: string | null;
-  status: string;
-  fallback: boolean;
-  latency_ms: number | null;
-  cards: string[];
-  checks: {
-    ok?: boolean;
-    numbers_checked?: number;
-    violations?: unknown[];
-  };
-  narrative: string | null;
-  error: string | null;
-}
 
 
 export interface DecisionExplanation {

@@ -2,8 +2,9 @@
 
 A card is a small, versioned piece of desk knowledge: a rule, the reason behind
 it, and how it is applied in practice. The front-matter declares who may use it
-(``scope``), which skills select it (``applies_to``), and which live facts it
+(``scope``) and which live facts it
 interpolates. The body is plain markdown so a human can review it in git.
+The LLM reads reviewed cards on demand through the knowledge_cards tool.
 
 The parser is strict on purpose. A typo in a placeholder or a card marked
 ``reviewed`` without a reviewer must fail ``knowledge lint`` rather than quietly
@@ -23,7 +24,6 @@ import yaml
 SCOPES = ("risk_manager", "market_analyst", "fundamentals_desk", "desk_analyst")
 LAYERS = ("L1", "L2", "L3")
 STATUSES = ("draft", "reviewed")
-SKILL_IDS = ("analysis_narrative",)
 
 ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{2,64}$")
 FRONT_MATTER_RE = re.compile(r"^---[ \t]*\r?\n(.*?)\r?\n---[ \t]*\r?\n(.*)$", re.S)
@@ -56,7 +56,6 @@ class Card:
     priority: int
     tags: tuple[str, ...]
     facts: tuple[str, ...]
-    applies_to: tuple[str, ...]
     max_words: int
     body: str
     source_path: str
@@ -78,7 +77,6 @@ class Card:
             "priority": self.priority,
             "tags": list(self.tags),
             "facts": list(self.facts),
-            "applies_to": list(self.applies_to),
             "max_words": self.max_words,
             "body": self.body,
             "source_path": self.source_path,
@@ -168,13 +166,6 @@ def parse_card(text: str, source: str | Path) -> Card:
 
     tags = _as_list(meta.get("tags"), "tags", issues)
     facts = _as_list(meta.get("facts"), "facts", issues)
-    applies_to = _as_list(meta.get("applies_to"), "applies_to", issues)
-
-    if not applies_to:
-        issues.append("applies_to must name at least one skill")
-    for skill in applies_to:
-        if skill not in SKILL_IDS:
-            issues.append(f"unknown skill {skill!r} in applies_to")
 
     body = body.strip()
     if not body:
@@ -213,7 +204,6 @@ def parse_card(text: str, source: str | Path) -> Card:
         priority=priority,
         tags=tuple(tags),
         facts=tuple(facts),
-        applies_to=tuple(applies_to),
         max_words=max_words,
         body=body,
         source_path=source_path,

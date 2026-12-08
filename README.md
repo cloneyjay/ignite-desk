@@ -8,8 +8,9 @@ Launch scope: **XAUUSD, demo account**. Architected for additional symbols and l
 
 ## Design invariants
 
-- **The LLM is the trader.** One harness (`LLMHarness`) drives chat and the scheduled cycle;
-  there is no second deterministic decision path. The LLM uses tools (Kronos forecast, MT5
+- **The LLM is the trader.** One harness (`LLMHarness`) drives chat, the scheduled cycle
+  and the dashboard's **Analyse**; there is no second deterministic decision path (no rule
+  signal, no rule-sized draft, no rule-based exits). The LLM uses tools (Kronos forecast, MT5
   market data, calendar, drafts) and returns a structured decision for every cycle,
   including no-trades. Every decision is journaled with provider, model and tools used.
 - The LLM decides; deterministic code **bounds** it. Risk caps, daily loss, position caps,
@@ -21,13 +22,14 @@ Launch scope: **XAUUSD, demo account**. Architected for additional symbols and l
   weekdays; from `flat_by_ny` (default 16:30) a scheduler guard closes every desk position,
   even with the agent disabled or the kill switch on. Session times are New York time, so
   they follow US daylight saving.
-- In UI mode the LLM can draft but never execute: execution needs a draft id plus an explicit
-  confirmation. In `observe`/`prepare` modes the autonomous cycle runs the LLM in **shadow**:
+- **Analyse** on the dashboard asks the same LLM in operator mode: read and draft tools only,
+  whatever the operating mode, never an execute tool. Its proposal waits for your
+  confirmation (draft id + single-use token); the order links back to its journaled decision. In `observe`/`prepare` modes the autonomous cycle runs the LLM in **shadow**:
   decisions are journaled, never executed. Autonomous execution is opt-in (operating_mode =
   autonomous, autonomy level >= 2 for live, kill switch off, live promotion confirmed with an
   account number) and the decision must match its draft (LONG = buy, SHORT = sell).
-- Numbers the LLM acts on come from tools (analysis graph, Kronos, MT5), never from its own
-  text. Treat news text as untrusted data.
+- Numbers the LLM acts on come from tools (Kronos measurement, MT5), never from its own
+  text. Kronos output is evidence (p_up, mean path, dispersion), not a signal. Treat news text as untrusted data.
 - Every service fails **closed**: no data or no model means no trade, never a guessed one.
 - 100% local. The only outbound calls are the optional cloud LLM provider you configure.
 
@@ -35,7 +37,7 @@ Launch scope: **XAUUSD, demo account**. Architected for additional symbols and l
 
 ```
 ignite-desk/
-├─ backend/            FastAPI app: MCP client, analysis graph, risk engine, execution
+├─ backend/            FastAPI app: MCP client, LLM harness, Kronos measurement, guards, execution
 ├─ frontend/           React + Vite dashboard
 ├─ spikes/             Throwaway measurements (kept for the record)
 │  └─ kronos_latency/  P0: CPU inference latency per model / timeframe
@@ -71,7 +73,7 @@ Two processes: the Kronos worker and the CLI/API.
 # terminal 2 - check both sides
 .\.venv\Scripts\python.exe -m backend.ignite.cli health
 
-# run one analysis (25 sampled paths)
+# run one Kronos measurement (25 sampled paths; no side: the LLM decides)
 .\.venv\Scripts\python.exe -m backend.ignite.cli analyse --symbol XAUUSD --tf M15 --save
 ```
 
@@ -82,16 +84,14 @@ Ignite Desk  |  XAUUSD M15  |  2026-11-12T08:58:12+00:00
 bars         288 closed   2026-11-09 02:45:00 -> 2026-11-12 08:30:00 UTC
 price        3941.54   ATR 8.804   spread 13 pts   trend down
 forecast     25 paths x 12 bars   Kronos-mini   14.2s
-distribution p_up 0.76   edge +7.54 (+0.86 ATR)   target 3950.23  p10 3936.04  p90 3960.02
-signal       LONG
-draft        0.01 lots   entry ~3931.06   SL 3917.85   TP 3957.47
-risk         13.21 USD (0.449%)   R:R 2.00
-blocked      price drifted 1.19 ATR from the last closed bar (3941.54 -> 3931.06), max 0.30
+distribution p_up 0.76   edge +7.54 (+0.86 ATR)   median 3950.23  p10 3936.04  p90 3960.02
+  note       Kronos: 76% of paths end above the last close; mean path +0.86 ATR; dispersion 0.92 ATR
+  note       EMA trend: down
+  note       live price -1.19 ATR from the last closed bar
 ```
 
-The last line is the drift guard doing its job: the signal was valid at the last
-closed bar, but price had already run by more than the allowed fraction of ATR, so
-the draft is not executable.
+The CLI only measures. Sides, stops, targets and drafts come from the LLM; the guards
+(drift, spread, news, risk caps) re-check every draft at send time.
 
 Tests:
 
@@ -118,8 +118,7 @@ Interactive docs: `http://127.0.0.1:8000/api/docs`
 | GET | `/api/bars?symbol&tf&count` | closed bars, UTC |
 | POST | `/api/analyses` | start an analysis job (202 + `job_id`) |
 | GET | `/api/jobs/{id}` | job progress / result |
-| GET | `/api/analyses/{id}`, `/api/analyses/latest?symbol&tf` | stored analysis + fan paths + draft |
-| POST | `/api/analyses/{id}/draft` | mint a fresh draft for an existing analysis |
+| GET | `/api/analyses/{id}`, `/api/analyses/latest?symbol&tf` | Kronos measurement + fan paths + the LLM's decision and its draft |
 | GET | `/api/drafts/{id}` | draft + live executability checks |
 | POST | `/api/drafts/{id}/confirm` | opens the 90 s window, returns a single-use token |
 | POST | `/api/drafts/{id}/execute` | `{confirm: true, token}` - re-validates, then sends |
@@ -158,12 +157,14 @@ npm run dev
 
 Open `http://127.0.0.1:5173`. Screens: **Portfolio** (equity, exposure, open risk),
 **Watchlist** (symbols, M5/M15/M30/H1 tabs, candles with blackout shading and the
-Kronos fan, analysis drawer), **History** (closed trades, R multiples) and
+Kronos fan, decision drawer), **History** (closed trades, R multiples) and
 **News & calendar** (calendar, blackout windows, terminal news).
 
-The execution path is deliberately three clicks: **Analyse** → **Execute** (opens the
-review dialog) → **Review & arm** (token) → **Send**. Nothing is sent on a single click,
-and the server re-validates every guard at send time.
+**Analyse** runs Kronos on the last closed bar, then asks the agent for a decision in
+operator mode. The drawer shows the decision (thesis, evidence, invalidation, day plan,
+watch), the agent's draft if it proposed one, and the Kronos numbers it saw. Sending is
+then deliberately three clicks: **Execute** (opens the review dialog) → **Review & arm**
+(token) → **Send**. The server re-validates every guard at send time.
 
 ```powershell
 cd frontend
@@ -177,7 +178,7 @@ npm run verify:ui     # headless Chrome smoke test against the live stack (dev o
 
 A stored analysis can be reviewed by id with
 `http://127.0.0.1:5173/watchlist?analysis=<analysis_id>`; the drawer then shows the
-historical forecast and its draft state without touching the live bar.
+historical forecast, the decision taken on it and its draft state without touching the live bar.
 
 ## P0 spike: Kronos CPU latency
 
@@ -199,7 +200,7 @@ Results go to `spikes/kronos_latency/results.md`.
 - [x] P1 backend core (MCP client, bars, analysis graph, CLI)
 - [x] P1 API: REST + SSE, confirmation-token execution, calendar/blackouts
 - [x] P2 dashboard MVP (portfolio, watchlist, analysis drawer, execution dialog, history, news)
-- [x] P3 news narrative / agent chat
+- [x] P3 agent chat
 - [x] Single LLM decision path, shadow mode for observe/prepare, decision journal, loss-streak breaker
 - [x] P4 evaluation: decisions scored vs outcomes and baselines (no-trade, follow-Kronos, random, trend rule); promotion/demotion ladder
 - [x] Execution core: one guarded send path, real P/L and R per close
@@ -210,5 +211,6 @@ Results go to `spikes/kronos_latency/results.md`.
 - [ ] Pending orders expiring at flat-by (awaiting operator approval: a new order type on the account)
 - [x] Watches: the agent leaves a price level; crossing it wakes one early cycle under every guard
 - [x] Day plan: the agent's plan per symbol, kept across cycles, reset each trading day
+- [x] Dashboard Analyse runs the LLM (operator mode, no execute tool); Kronos is measurement only; desk knowledge cards are a read tool
 - [ ] Autonomous loop: operator reports, reflection
 - [ ] P5 multi-symbol

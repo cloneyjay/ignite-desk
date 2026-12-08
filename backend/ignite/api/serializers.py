@@ -66,12 +66,39 @@ def draft_payload(
     return payload
 
 
+def decision_payload(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The LLM's journaled decision, as the dashboard shows it."""
+    if row is None:
+        return None
+    attribution = row.get("attribution") or {}
+    return {
+        "id": row["id"],
+        "created_at": iso(row["created_at"]),
+        "action": row["decision"],
+        "conviction": row.get("confidence"),
+        "thesis": row.get("reasoning"),
+        "evidence": attribution.get("evidence") or [],
+        "invalidate_if": attribution.get("invalidate_if") or [],
+        "plan": attribution.get("plan"),
+        "watch": attribution.get("watch"),
+        "draft_id": row.get("draft_id"),
+        "source": attribution.get("source"),
+        "model": attribution.get("model"),
+        "provider": attribution.get("provider"),
+        "tools_used": attribution.get("tools_used") or [],
+        "status": row.get("execution_error"),
+        "executed": row.get("executed"),
+    }
+
+
 def analysis_payload(
     rt: Runtime, row: dict[str, Any], include_paths: bool = True
 ) -> dict[str, Any]:
     features = json.loads(row["features_json"])
     reasons = json.loads(row["reasons_json"])
-    draft = rt.store.draft_for_analysis(row["id"])
+    decision = rt.store.decision_for_analysis(row["id"])
+    # Only the draft the LLM's decision proposed: no decision, no order.
+    draft = rt.store.get_draft(decision["draft_id"]) if decision and decision.get("draft_id") else None
     payload: dict[str, Any] = {
         "id": row["id"],
         "symbol": row["symbol"],
@@ -88,16 +115,16 @@ def analysis_payload(
             "atr": row["atr"],
             "last_time": iso(features.get("last_time")),
         },
-        "signal": {
-            "side": row["signal"],
+        # Kronos measurement: evidence for the LLM, not a verdict.
+        "forecast": {
             "p_up": row["p_up"],
             "edge": row["edge"],
             "edge_atr": row["edge_atr"],
             "dispersion": row["dispersion"],
-            "reasons": reasons,
+            "notes": reasons,
             "version": row["signal_version"],
         },
-        "risk_version": row["risk_version"],
+        "decision": decision_payload(decision),
         "draft": draft_payload(draft),
     }
     if include_paths:

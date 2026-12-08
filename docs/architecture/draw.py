@@ -53,7 +53,7 @@ def arrow(points, kind, label=None, at=None, both=False):
 # ---------------------------------------------------------------- column A
 box(30, 40, 250, 50, ["Operator"], "ext")
 group(30, 120, 250, 330, "Dashboard · React + Vite")
-box(45, 160, 220, 60, ["Chat"])
+box(45, 160, 220, 60, ["Chat · Analyse", "Analyse = same brain, no send"])
 box(45, 235, 220, 90, ["Agent workbench", "journal · positions", "evaluation panel"])
 box(45, 340, 220, 95, ["Execution dialog", "draft → confirm", "→ token"])
 box(30, 480, 250, 90, ["FastAPI · REST + SSE", "bound to 127.0.0.1"])
@@ -68,7 +68,7 @@ box(45, 1175, 220, 60, ["Phase 3 next", "reports · reflection"], "planned")
 
 # ---------------------------------------------------------------- column B
 group(330, 140, 430, 600, "One brain · LLMHarness")
-box(345, 180, 400, 95, ["AgentEngine → Orchestrator", "scheduled cycle · session line · feedback", "entry needs a matching, replayed draft"], "brain")
+box(345, 180, 400, 95, ["AgentEngine → Orchestrator", "cycle · watch wake · dashboard Analyse", "entry needs a matching, replayed draft"], "brain")
 box(345, 295, 400, 60, ["UnifiedChatAgent (chat turns)", "enters only via trade_decide"], "brain")
 box(345, 405, 250, 120, ["LLMHarness", "tool loop", "step / tool / time budgets"], "brain")
 box(615, 405, 130, 120, ["LLM provider", "chain", "OpenAI-", "compatible"], "ext")
@@ -76,17 +76,17 @@ box(345, 580, 400, 140, ["Decision · strict JSON schema", "cycle answer or chat
 
 # ---------------------------------------------------------------- column C
 group(815, 140, 470, 690, "Tool layer")
-box(850, 180, 420, 100, ["permission_allowed (fail-closed)", "read · prepare · execute", "mode · kill switch · autonomy 0–2"], "guard")
-box(850, 305, 420, 165, ["Read tools", "account · positions · quote · bars", "spec · market_structure", "news_calendar · news_headlines", "position_list · position_history"])
-box(850, 490, 420, 85, ["Prepare tools", "forecast_run · analysis_run (Kronos)", "draft_create · draft_evaluate · risk_evaluate"])
+box(850, 180, 420, 100, ["permission_allowed (fail-closed)", "read · prepare · execute · mode · kill switch", "autonomy 0–2 · operator run: read + prepare only"], "guard")
+box(850, 305, 420, 165, ["Read tools", "account · positions · quote · bars", "spec · market_structure", "news_calendar · news_headlines · knowledge_cards", "position_list · position_history"])
+box(850, 490, 420, 85, ["Prepare tools", "forecast_run · analysis_run (Kronos: evidence, no side)", "draft_create (sized from its stop) · draft_evaluate · risk_evaluate"])
 box(850, 595, 420, 95, ["Execute tools", "modify · close: the LLM manages its trades", "no entry tool: entries are decisions"])
 box(850, 705, 420, 60, ["plan_replay (odds) · setup_check (closed bars)"])
 box(850, 775, 420, 45, ["next: pending orders (awaiting approval)"], "planned")
 
 # ---------------------------------------------------------------- column D
 group(1320, 140, 530, 720, "Single execution path")
-box(1335, 180, 500, 60, ["Draft · sized from analysis · expires"])
-box(1335, 260, 500, 85, ["execute_draft (UI token via API)", "execute_draft_autonomous (agent decision)"])
+box(1335, 180, 500, 60, ["Draft · the LLM's side, stop, target · expires"])
+box(1335, 260, 500, 85, ["execute_draft (UI token: your confirmed proposal)", "execute_draft_autonomous (agent decision)"])
 box(1335, 365, 500, 240, [
     "gateway.validate — guards",
     "session window · trades per day · kill switch",
@@ -131,6 +131,8 @@ box(2055, 1035, 350, 170, ["Planned", "Strategy Tester loop", "several seeds per
 arrow([(155, 90), (155, 120)], "brain")
 arrow([(155, 450), (155, 480)], "brain", both=True)
 arrow([(280, 525), (318, 525), (318, 325), (345, 325)], "brain")
+# dashboard Analyse: Kronos measures, then the cycle's brain decides in operator mode
+arrow([(280, 545), (310, 545), (310, 258), (345, 258)], "brain")
 arrow([(265, 692), (300, 692), (300, 227), (345, 227)], "sched", "tick", (304, 640))
 # a crossed watch joins the same tick (one early cycle)
 out.append('<polyline points="265,1117 306,1117 306,692 300,692" fill="none" stroke="#475569" stroke-width="2.2" stroke-dasharray="6 4"/>')

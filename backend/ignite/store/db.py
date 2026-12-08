@@ -6,7 +6,7 @@ import json
 import sqlite3
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -80,11 +80,12 @@ class Store:
 
     # ------------------------------------------------------------------ analysis
 
-    def save_analysis(self, result: Any, draft_ttl_s: int = 90) -> str:
+    def save_analysis(self, result: Any) -> str:
+        """Store a measurement (features, forecast statistics, paths). No draft:
+        drafts come only from the LLM's draft_create."""
         analysis_id = result.analysis_id
         features = result.features
-        signal = result.signal
-        draft = result.draft
+        stats = result.stats
 
         self._conn.execute(
             """
@@ -106,15 +107,16 @@ class Store:
                 result.model_id,
                 result.infer_s,
                 features.atr,
-                signal.p_up,
-                signal.edge,
-                signal.edge_atr,
-                signal.dispersion,
-                signal.side,
-                signal.version,
-                result.risk_version,
+                stats.p_up,
+                stats.edge,
+                stats.edge_atr,
+                stats.dispersion,
+                # Legacy columns: no rule verdict any more (the LLM decides).
+                "",
+                stats.version,
+                "",
                 json.dumps(features.__dict__, default=str),
-                json.dumps(list(signal.reasons)),
+                json.dumps(list(result.notes)),
             ),
         )
 
@@ -125,39 +127,6 @@ class Store:
                 for idx, path in enumerate(result.paths)
             ],
         )
-
-        if draft is not None:
-            self._conn.execute(
-                """
-                INSERT INTO drafts (
-                    id, analysis_id, created_at, expires_at, state, side, lots,
-                    reference_price, sl, tp, risk_usd, risk_pct, rr, margin,
-                    worst_case_usd, blocked, block_reason, idempotency_key
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """,
-                (
-                    result.draft_id,
-                    analysis_id,
-                    result.created_at,
-                    (datetime.fromisoformat(result.created_at)
-                     + timedelta(seconds=draft_ttl_s)).isoformat(),
-                    "blocked" if draft.blocked else "draft",
-                    draft.side,
-                    draft.lots,
-                    draft.reference_price,
-                    draft.sl,
-                    draft.tp,
-                    draft.risk_usd,
-                    draft.risk_pct,
-                    draft.rr,
-                    getattr(draft, "margin", None),
-                    getattr(draft, "worst_case_usd", None),
-                    int(draft.blocked),
-                    draft.block_reason,
-                    f"{analysis_id}:{draft.side}:{draft.lots}:{uuid_suffix()}",
-                ),
-            )
-
         self._conn.commit()
         return analysis_id
 
@@ -210,12 +179,29 @@ class Store:
         ).fetchall()
         return [json.loads(row["path_json"]) for row in rows]
 
-    def draft_for_analysis(self, analysis_id: str) -> dict[str, Any] | None:
+    def decision_for_analysis(self, analysis_id: str) -> dict[str, Any] | None:
+        """The newest journaled LLM decision that used this analysis."""
         row = self._conn.execute(
-            "SELECT * FROM drafts WHERE analysis_id=? ORDER BY created_at DESC LIMIT 1",
+            "SELECT * FROM agent_decisions WHERE analysis_id=? ORDER BY created_at DESC LIMIT 1",
             (analysis_id,),
         ).fetchone()
-        return dict(row) if row else None
+        return self._agent_decision_row(row) if row else None
+
+    def mark_decision_executed(self, decision_id: str) -> None:
+        """The operator confirmed the LLM's proposal and it filled."""
+        self._conn.execute(
+            "UPDATE agent_decisions SET executed=1, execution_error=NULL WHERE id=?",
+            (decision_id,),
+        )
+        self._conn.commit()
+
+    def decision_for_draft(self, draft_id: str) -> str | None:
+        """Id of the journaled decision that proposed this draft, if any."""
+        row = self._conn.execute(
+            "SELECT id FROM agent_decisions WHERE draft_id=? ORDER BY created_at DESC LIMIT 1",
+            (draft_id,),
+        ).fetchone()
+        return row["id"] if row else None
 
     # -------------------------------------------------------------------- drafts
 
@@ -604,7 +590,7 @@ class Store:
                         int(card["priority"]),
                         json.dumps(list(card["tags"])),
                         json.dumps(list(card["facts"])),
-                        json.dumps(list(card["applies_to"])),
+                        "[]",  # legacy applies_to column: cards serve the one harness
                         int(card["max_words"]),
                         card["body"],
                         card["source_path"],
@@ -628,7 +614,7 @@ class Store:
         card = dict(row)
         card["tags"] = json.loads(card.pop("tags_json"))
         card["facts"] = json.loads(card.pop("facts_json"))
-        card["applies_to"] = json.loads(card.pop("applies_to_json"))
+        card.pop("applies_to_json", None)
         return card
 
     def knowledge_cards(
@@ -636,7 +622,6 @@ class Store:
         *,
         scope: str | None = None,
         status: str | None = None,
-        skill: str | None = None,
     ) -> list[dict[str, Any]]:
         clauses: list[str] = []
         values: list[Any] = []
@@ -652,10 +637,7 @@ class Store:
             " ORDER BY priority DESC, id ASC",
             tuple(values),
         ).fetchall()
-        cards = [self._knowledge_row(row) for row in rows]
-        if skill:
-            cards = [card for card in cards if skill in card["applies_to"]]
-        return cards
+        return [self._knowledge_row(row) for row in rows]
 
     def knowledge_card(self, card_id: str) -> dict[str, Any] | None:
         row = self._conn.execute(
@@ -683,71 +665,6 @@ class Store:
         except sqlite3.OperationalError:
             return []
         return [self._knowledge_row(row) for row in rows]
-
-    # ---------------------------------------------------------------- agent runs
-
-    def insert_agent_run(self, run: dict[str, Any]) -> None:
-        self._conn.execute(
-            """
-            INSERT INTO agent_runs (
-                id, created_at, skill, subject, provider, model, status, fallback,
-                latency_ms, prompt_tokens, completion_tokens, cards_json,
-                checks_json, input_json, output_json, narrative, error
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            """,
-            (
-                run["id"],
-                run["created_at"],
-                run["skill"],
-                run.get("subject"),
-                run["provider"],
-                run.get("model"),
-                run["status"],
-                int(bool(run.get("fallback"))),
-                run.get("latency_ms"),
-                run.get("prompt_tokens"),
-                run.get("completion_tokens"),
-                json.dumps(run.get("cards", []), default=str),
-                json.dumps(run.get("checks", {}), default=str),
-                json.dumps(run.get("input", {}), default=str),
-                json.dumps(run.get("output", {}), default=str),
-                run.get("narrative"),
-                run.get("error"),
-            ),
-        )
-        self._conn.commit()
-
-    @staticmethod
-    def _agent_run_row(row: sqlite3.Row) -> dict[str, Any]:
-        run = dict(row)
-        for key in ("cards_json", "checks_json", "input_json", "output_json"):
-            raw = run.pop(key, None)
-            run[key.replace("_json", "")] = json.loads(raw) if raw else None
-        run["fallback"] = bool(run["fallback"])
-        return run
-
-    def agent_run(self, run_id: str) -> dict[str, Any] | None:
-        row = self._conn.execute(
-            "SELECT * FROM agent_runs WHERE id=?", (run_id,)
-        ).fetchone()
-        return self._agent_run_row(row) if row else None
-
-    def latest_agent_run(
-        self, skill: str, subject: str | None, statuses: tuple[str, ...] = ("ok", "fallback")
-    ) -> dict[str, Any] | None:
-        placeholders = ",".join("?" for _ in statuses)
-        rows = self._conn.execute(
-            f"SELECT * FROM agent_runs WHERE skill=? AND subject=? AND status IN ({placeholders})"
-            " ORDER BY created_at DESC LIMIT 1",
-            (skill, subject, *statuses),
-        ).fetchall()
-        return self._agent_run_row(rows[0]) if rows else None
-
-    def recent_agent_runs(self, limit: int = 50) -> list[dict[str, Any]]:
-        rows = self._conn.execute(
-            "SELECT * FROM agent_runs ORDER BY created_at DESC LIMIT ?", (limit,)
-        ).fetchall()
-        return [self._agent_run_row(row) for row in rows]
 
     # ---------------------------------------------------------------- agent config
 

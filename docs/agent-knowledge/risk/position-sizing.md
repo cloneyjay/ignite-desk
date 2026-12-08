@@ -9,7 +9,6 @@ reviewed_by: user48
 priority: 90
 tags: [sizing, risk, expectancy]
 facts: [risk.risk_pct, risk.max_risk_pct, instrument.contract_size]
-applies_to: [analysis_narrative]
 max_words: 180
 ---
 

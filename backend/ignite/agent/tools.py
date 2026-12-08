@@ -7,6 +7,7 @@ a permission (read/prepare/execute), a timeout, and a result schema.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -79,14 +80,23 @@ class ToolSpec:
 
 
 def permission_allowed(
-    permission: str, mode: str, kill_switch: bool, autonomy_level: int = 0
+    permission: str,
+    mode: str,
+    kill_switch: bool,
+    autonomy_level: int = 0,
+    operator: bool = False,
 ) -> bool:
     """Single source of truth for tool gating.
 
     read    → always allowed
     prepare → autonomous/prepare mode and autonomy level >= 1
     execute → autonomous mode, kill switch off, autonomy level >= 2
+    operator=True: a run the operator asked for from the dashboard. Read and
+    prepare (analysis, drafts) whatever the mode; execute never: the operator
+    confirms any order it proposes.
     """
+    if operator:
+        return permission in ("read", "prepare")
     if permission == "execute":
         return mode == "autonomous" and not kill_switch and autonomy_level >= 2
     if permission == "prepare":
@@ -451,7 +461,12 @@ class ToolRegistry:
             ToolSpec(
                 name="analysis_run",
                 permission="prepare",
-                description="Run deterministic analysis + create draft order",
+                description=(
+                    "Kronos forecast for the next bars on the last closed bar (cached per "
+                    "bar): share of paths ending up (p_up), mean path in ATR, dispersion, "
+                    "and plain desk notes. Evidence, not a verdict: you decide. To trade, "
+                    "create a draft with draft_create using this analysis_id."
+                ),
                 input_schema={
                     "type": "object",
                     "properties": {
@@ -465,17 +480,37 @@ class ToolRegistry:
                     "type": "object",
                     "properties": {
                         "analysis_id": {"type": "string"},
-                        "signal": {"type": "string", "enum": ["LONG", "SHORT", "NONE"]},
                         "p_up": {"type": "number"},
                         "edge_atr": {"type": "number"},
                         "dispersion": {"type": "number"},
-                        "draft_id": {"type": "string"},
+                        "atr": {"type": "number"},
+                        "notes": {"type": "array", "items": {"type": "string"}},
                     },
-                    "required": ["analysis_id", "signal", "p_up", "edge_atr", "dispersion", "draft_id"],
+                    "required": ["analysis_id", "p_up", "edge_atr", "dispersion", "atr", "notes"],
                     "additionalProperties": False,
                 },
                 timeout_s=30.0,
                 handler=self._analysis_run,
+            )
+        )
+
+        self._register(
+            ToolSpec(
+                name="knowledge_cards",
+                permission="read",
+                description=(
+                    "The desk's reviewed knowledge (risk rules, gold contract and "
+                    "sessions, volatility, stops). Without id: the index of cards. "
+                    "With id: that card, with live desk numbers filled in."
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {"id": {"type": "string"}},
+                    "additionalProperties": False,
+                },
+                output_schema={"type": "object"},
+                timeout_s=5.0,
+                handler=self._knowledge_cards,
             )
         )
 
@@ -577,7 +612,11 @@ class ToolRegistry:
             ToolSpec(
                 name="draft_create",
                 permission="prepare",
-                description="Create a time-limited order draft",
+                description=(
+                    "Create a time-limited order draft with your side, entry reference, stop "
+                    "and target. Omit lots to size it to the desk's risk per trade from your "
+                    "stop. Guards re-check everything at send time."
+                ),
                 input_schema={
                     "type": "object",
                     "properties": {
@@ -588,7 +627,7 @@ class ToolRegistry:
                         "sl": {"type": "number"},
                         "tp": {"type": "number"},
                     },
-                    "required": ["analysis_id", "side", "lots", "reference_price", "sl", "tp"],
+                    "required": ["analysis_id", "side", "reference_price", "sl", "tp"],
                     "additionalProperties": False,
                 },
                 output_schema={
@@ -798,7 +837,12 @@ class ToolRegistry:
         return list(self._tools)
 
     def get_allowed(
-        self, name: str, mode: str, kill_switch: bool, autonomy_level: int = 0
+        self,
+        name: str,
+        mode: str,
+        kill_switch: bool,
+        autonomy_level: int = 0,
+        operator: bool = False,
     ) -> ToolSpec | None:
         """Return the tool by name if its permission is allowed right now.
 
@@ -810,16 +854,18 @@ class ToolRegistry:
         spec = self._tools.get(name)
         if spec is None:
             return None
-        if not permission_allowed(spec.permission, mode, kill_switch, autonomy_level):
+        if not permission_allowed(spec.permission, mode, kill_switch, autonomy_level, operator):
             return None
         return spec
 
-    def get_available(self, mode: str, kill_switch: bool, autonomy_level: int = 0) -> list[ToolSpec]:
+    def get_available(
+        self, mode: str, kill_switch: bool, autonomy_level: int = 0, operator: bool = False
+    ) -> list[ToolSpec]:
         """Return tools available for the given mode, kill switch state, and autonomy level."""
         return [
             spec
             for spec in self._tools.values()
-            if permission_allowed(spec.permission, mode, kill_switch, autonomy_level)
+            if permission_allowed(spec.permission, mode, kill_switch, autonomy_level, operator)
         ]
 
 
@@ -1023,35 +1069,38 @@ class ToolRegistry:
         return {"draft_id": draft_id, "symbol": analysis["symbol"], "side": plan.side, **result}
 
     async def _analysis_run(self, rt: Runtime, args: dict[str, Any]) -> dict[str, Any]:
-        from backend.ignite.services.analysis_service import start_analysis
-        import time
-        symbol = args["symbol"]
-        timeframe = args["timeframe"]
-        job = start_analysis(rt, symbol, timeframe)
-        start = time.monotonic()
-        timeout = 120.0
-        while True:
-            job_status = rt.job(job.id)
-            if not job_status:
-                raise RuntimeError(f"job {job.id} disappeared")
-            if job_status.status == "done":
-                analysis_id = job_status.analysis_id
-                break
-            if job_status.status == "failed":
-                raise RuntimeError(job_status.error or "analysis failed")
-            if time.monotonic() - start > timeout:
-                raise RuntimeError(f"analysis timed out after {timeout}s")
-            time.sleep(0.5)
-        # Get the analysis and draft
-        analysis = rt.store.get_analysis(analysis_id)
-        draft = rt.store.draft_for_analysis(analysis_id)
+        """Kronos measurement only (cached per closed bar); never starts an LLM run."""
+        from backend.ignite.services.analysis_service import measure
+
+        analysis_id, _cached = measure(rt, args["symbol"], args["timeframe"])
+        row = rt.store.get_analysis(analysis_id) or {}
         return {
             "analysis_id": analysis_id,
-            "signal": str(analysis.get("signal", "NONE")).upper(),
-            "p_up": float(analysis.get("p_up", 0.5)),
-            "edge_atr": float(analysis.get("edge_atr", 0.0)),
-            "dispersion": float(analysis.get("dispersion", 1.0)),
-            "draft_id": draft["id"] if draft else "",
+            "p_up": float(row.get("p_up") or 0.5),
+            "edge_atr": float(row.get("edge_atr") or 0.0),
+            "dispersion": float(row.get("dispersion") or 0.0),
+            "atr": float(row.get("atr") or 0.0),
+            "notes": json.loads(row.get("reasons_json") or "[]"),
+        }
+
+    async def _knowledge_cards(self, rt: Runtime, args: dict[str, Any]) -> dict[str, Any]:
+        from backend.ignite.knowledge import desk_facts, render_card
+
+        card_id = args.get("id")
+        if not card_id:
+            return {
+                "cards": [
+                    {"id": c["id"], "title": c["title"], "tags": c["tags"]}
+                    for c in rt.store.knowledge_cards(status="reviewed")
+                ]
+            }
+        card = rt.store.knowledge_card(card_id)
+        if card is None or card["status"] != "reviewed":
+            return {"error": f"no reviewed card {card_id!r}; call without id for the index"}
+        return {
+            "id": card["id"],
+            "title": card["title"],
+            "body": render_card(card, desk_facts(rt.settings, rt.risk_config())),
         }
 
     async def _risk_evaluate(self, rt: Runtime, args: dict[str, Any]) -> dict[str, Any]:
@@ -1089,7 +1138,7 @@ class ToolRegistry:
             rt,
             analysis_id=analysis_id,
             side=args["side"],
-            lots=args["lots"],
+            lots=args.get("lots"),
             reference_price=args["reference_price"],
             sl=args["sl"],
             tp=args["tp"],

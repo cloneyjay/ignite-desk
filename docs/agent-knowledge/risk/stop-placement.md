@@ -9,7 +9,6 @@ reviewed_by: user48
 priority: 88
 tags: [stops, atr, risk]
 facts: [risk.sl_atr, risk.tp_atr, risk.min_rr]
-applies_to: [analysis_narrative]
 max_words: 180
 ---
 

@@ -1,4 +1,4 @@
-"""Analysis jobs and stored analyses."""
+"""Analyse jobs (Kronos measurement, then the LLM's decision) and stored analyses."""
 
 from __future__ import annotations
 
@@ -11,11 +11,7 @@ from backend.ignite.analysis.graph import DEFAULT_HORIZON, DEFAULT_LOOKBACK
 from backend.ignite.api.deps import get_rt
 from backend.ignite.api.errors import ApiError
 from backend.ignite.api.serializers import analysis_payload
-from backend.ignite.services.analysis_service import (
-    AnalysisError,
-    refresh_draft,
-    start_analysis,
-)
+from backend.ignite.services.analysis_service import start_analysis
 from backend.ignite.services.runtime import Runtime
 
 router = APIRouter(prefix="/api", tags=["analyses"])
@@ -85,18 +81,3 @@ def get_analysis(
     if row is None:
         raise ApiError(404, "analysis_not_found", f"no analysis {analysis_id}")
     return analysis_payload(rt, row, include_paths=include_paths)
-
-
-@router.post("/analyses/{analysis_id}/draft", status_code=201)
-def new_draft(
-    analysis_id: str,
-    rt: Runtime = Depends(get_rt),
-) -> dict[str, Any]:
-    row = rt.store.get_analysis(analysis_id)
-    if row is None:
-        raise ApiError(404, "analysis_not_found", f"no analysis {analysis_id}")
-    try:
-        draft = refresh_draft(rt, row)
-    except AnalysisError as exc:
-        raise ApiError(400, "no_trade", str(exc)) from exc
-    return {"draft": draft, "analysis": analysis_payload(rt, row, include_paths=False)}

@@ -9,7 +9,6 @@ reviewed_by: user48
 priority: 82
 tags: [daily-loss, kill-switch, discipline]
 facts: []
-applies_to: [analysis_narrative]
 max_words: 180
 ---
 

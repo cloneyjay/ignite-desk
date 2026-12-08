@@ -9,7 +9,6 @@ reviewed_by: user48
 priority: 86
 tags: [atr, volatility, regimes]
 facts: []
-applies_to: [analysis_narrative]
 max_words: 180
 ---
 

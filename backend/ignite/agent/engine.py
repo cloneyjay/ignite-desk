@@ -145,13 +145,20 @@ def _signal_numbers(rt: Runtime, analysis_id: str | None) -> tuple[float, float]
 
 
 def act_on_decision(
-    rt: Runtime, decision: Decision, *, meta: dict[str, Any], source: str
+    rt: Runtime,
+    decision: Decision,
+    *,
+    meta: dict[str, Any],
+    source: str,
+    execute: bool = True,
 ) -> tuple[bool, str | None, float, float]:
     """The one way an LLM decision becomes an order: validate, execute, journal.
 
-    Shared by the scheduled cycle and chat, so every agent entry has a
+    Shared by the scheduled cycle, chat and the dashboard, so every entry has a
     journaled decision (Goal 5 outcome linkage) and passes the same checks.
     Only ``autonomous`` mode executes; other modes journal a shadow decision.
+    ``execute=False`` (a dashboard run) journals a proposal for the operator to
+    confirm; the confirmed order links back to this decision.
     Returns (executed, execution_error, p_up, edge_atr).
     """
     mode = rt.config().operating_mode
@@ -161,7 +168,13 @@ def act_on_decision(
     executed = False
     execution_error: str | None = None
     if is_entry:
-        if mode != "autonomous":
+        if not execute:
+            # Same checks as an autonomous entry, so a proposal the operator
+            # sees is one the desk could send.
+            execution_error = (
+                validate_entry(rt, decision) or "proposed: awaiting the operator's confirmation"
+            )
+        elif mode != "autonomous":
             execution_error = f"shadow: {mode} mode does not execute"
         else:
             execution_error = validate_entry(rt, decision)
@@ -203,6 +216,8 @@ def act_on_decision(
                     "invalidate_if": decision.invalidate_if,
                     "evidence": decision.evidence,
                     "expected_rr": decision.expected_rr,
+                    "plan": decision.plan,
+                    "watch": decision.watch.model_dump() if decision.watch else None,
                 }
             ),
             "fundamental_json": "{}",
@@ -295,14 +310,26 @@ class AgentEngine:
         )
 
     def analyse_symbol(
-        self, symbol: str, timeframe: str, wake: str | None = None
+        self,
+        symbol: str,
+        timeframe: str,
+        wake: str | None = None,
+        operator_analysis_id: str | None = None,
     ) -> "SymbolDecision":
-        """Ask the LLM for a decision on one symbol, journal it, execute if allowed."""
-        orchestrator = Orchestrator(self.rt)
+        """Ask the LLM for a decision on one symbol, journal it, execute if allowed.
+
+        ``operator_analysis_id``: the dashboard asked (operator mode). The LLM gets
+        read and prepare tools, nothing is executed, and the decision is linked to
+        that analysis so the drawer shows it.
+        """
+        operator = operator_analysis_id is not None
+        orchestrator = Orchestrator(self.rt, operator=operator)
         # The cycle's symbol is the broker's exact name; the journal keys on it.
-        decision = orchestrator.run_cycle(symbol, timeframe, wake).model_copy(
-            update={"symbol": symbol, "timeframe": timeframe}
-        )
+        decision = orchestrator.run_cycle(
+            symbol, timeframe, wake, operator_analysis_id
+        ).model_copy(update={"symbol": symbol, "timeframe": timeframe})
+        if operator and not decision.links.analysis_id:
+            decision.links.analysis_id = operator_analysis_id
         meta = orchestrator.last_run
 
         # Goal 5: pin the decision harness (provider, model, prompt, tools).
@@ -324,7 +351,11 @@ class AgentEngine:
             self.rt.store.set_setting("agent_eval_fingerprint", fingerprint)
 
         executed, execution_error, p_up, edge_atr = act_on_decision(
-            self.rt, decision, meta=meta, source="cycle"
+            self.rt,
+            decision,
+            meta=meta,
+            source="dashboard" if operator else "cycle",
+            execute=not operator,
         )
         try:
             day_plan.set_plan(self.rt, symbol, decision.plan, self.rt.now_utc())
