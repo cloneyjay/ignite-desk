@@ -2,7 +2,7 @@
 
 The LLM (NVIDIA NIM) is the only decision maker. It receives the user's
 message with the complete tool set (market data, Kronos forecast, risk
-guards, MT5 execution, desk memory) as OpenAI functions
+guards, plan replay, MT5 execution) as OpenAI functions
 and decides which tools to call, in what order, and how to synthesize the
 results into plain English.
 
@@ -17,11 +17,12 @@ tool set and context budget.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from backend.ignite.agent.analyst import Analyst
-from backend.ignite.agent.execution_desk import ExecutionDesk
+from backend.ignite.agent.decision import Decision, Entry, Links, Risk
+from backend.ignite.agent.engine import act_on_decision
 from backend.ignite.agent.llm_harness import HarnessResult, LLMHarness
 from backend.ignite.agent.tools import (
     ToolRegistry,
@@ -40,7 +41,7 @@ UNREACHABLE_NARRATIVE = (
 )
 
 # Custom (non-registry) tools the chat agent offers the model.
-_CUSTOM_TOOL_NAMES = {"analyst_assess", "execution_desk_execute"}
+_CUSTOM_TOOL_NAMES = {"trade_decide"}
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,7 @@ Rules:
 2. Use the exact broker symbol names from the desk state below (e.g. XAUUSDm, not XAUUSD). MT5 symbol names are case-sensitive. To see every open position, call account_positions without a symbol.
 3. Day trading only: nothing is held past flat-by, and entries happen only while the session line says entries are open.
 4. Kronos (forecast_run / analysis_run) gives probabilities, not a verdict. plan_replay gives the odds of a draft's target vs stop by flat-by; setup_check reads opening-range and level setups on closed bars.
-5. You only get the tools the current mode and autonomy allow. If one is missing, say what would have to change. Never claim an order was sent without a tool result saying so.
+5. You only get the tools the current mode and autonomy allow. If one is missing, say what would have to change. To enter, run plan_replay on the draft, then call trade_decide restating its lots, sl and tp; never claim an order was sent unless trade_decide says executed.
 6. Guards (risk, session, spread, kill switch) are outside your control. Report a refusal plainly; never try to work around it. Never promise profit.
 7. Stay on trading: market, risk, positions, account, the desk's own decisions.
 
@@ -81,6 +82,7 @@ class UnifiedChatAgent:
         # Tool specs offered in the current turn; execution re-checks their
         # permission against live mode/kill-switch/autonomy (fail closed).
         self._session_tools: dict[str, ToolSpec] = {}
+        self._turn_tools: list[str] = []
 
     def respond(
         self, session_id: str, text: str, history: list[dict[str, Any]]
@@ -88,8 +90,10 @@ class UnifiedChatAgent:
         """Handle one chat turn: the model decides which tools to call."""
         messages = self._build_messages(session_id, text, history)
         tool_specs = self._get_tools()
+        self._turn_tools = []
 
         def execute(name: str, args: dict[str, Any]) -> dict[str, Any]:
+            self._turn_tools.append(name)
             return self._execute_tool(ToolCall(id="", name=name, arguments=args))
 
         try:
@@ -140,93 +144,20 @@ class UnifiedChatAgent:
     # ------------------------------------------------------------------- tools
 
     def _get_tools(self) -> list[ToolSpec]:
-        """All available tools: MCP registry + Analyst + ExecutionDesk.
-
-        ``analyst.assess`` is always offered: it only reads the market and
-        produces an inert draft, and execution stays guarded downstream.
-        ``execution_desk.execute`` follows the same gate as every other
-        execute tool.
-        """
+        """The registry tools this mode allows, plus ``trade_decide`` when
+        execution is allowed: the chat's only way to enter a trade."""
         mode = self.rt.config().operating_mode
         kill_switch = self.rt.kill_switch()
         autonomy_level = self.rt.config().autonomy_level
-        can_execute = permission_allowed(
-            "execute", mode, kill_switch, autonomy_level
-        )
-
         tools = self._registry.get_available(mode, kill_switch, autonomy_level)
-
-        tools.append(
-            ToolSpec(
-                name="analyst_assess",
-                permission="prepare",
-                description="Run full multi-source market analysis: live quote, bars, structure, Kronos forecast, news → draft order with rationale",
-                input_schema={
-                    "type": "object",
-                    "properties": {
-                        "symbol": {"type": "string"},
-                        "timeframe": {"type": "string", "enum": ["M5", "M15", "M30", "H1"]},
-                    },
-                    "required": ["symbol", "timeframe"],
-                    "additionalProperties": False,
-                },
-                output_schema={
-                    "type": "object",
-                    "properties": {
-                        "symbol": {"type": "string"},
-                        "timeframe": {"type": "string"},
-                        "signal": {"type": "string"},
-                        "p_up": {"type": "number"},
-                        "edge_atr": {"type": "number"},
-                        "draft_id": {"type": ["string", "null"]},
-                        "rationale": {"type": "string"},
-                    },
-                    "required": ["symbol", "timeframe", "signal", "p_up", "edge_atr", "rationale"],
-                    "additionalProperties": False,
-                },
-                timeout_s=120.0,
-                handler=self._handle_analyst_assess,
-            )
-        )
-
-        if can_execute:
-            tools.append(
-                ToolSpec(
-                    name="execution_desk_execute",
-                    permission="execute",
-                    description="Execute a prepared draft order through guarded risk checks and the MT5 broker",
-                    input_schema={
-                        "type": "object",
-                        "properties": {
-                            "draft_id": {"type": "string"},
-                        },
-                        "required": ["draft_id"],
-                        "additionalProperties": False,
-                    },
-                    output_schema={
-                        "type": "object",
-                        "properties": {
-                            "ok": {"type": "boolean"},
-                            "ticket": {"type": ["string", "null"]},
-                            "fill_price": {"type": ["number", "null"]},
-                            "detail": {"type": "string"},
-                            "blocked": {"type": "boolean"},
-                            "block_reason": {"type": ["string", "null"]},
-                        },
-                        "required": ["ok", "detail"],
-                        "additionalProperties": False,
-                    },
-                    timeout_s=30.0,
-                    handler=self._handle_execution_desk_execute,
-                )
-            )
+        if permission_allowed("execute", mode, kill_switch, autonomy_level):
+            tools.append(self._trade_decide_spec())
 
         self._session_tools = {spec.name: spec for spec in tools}
         return tools
 
     def _execute_tool(self, tool_call: ToolCall) -> dict[str, Any]:
-        """Execute one tool call, routing custom tools to Analyst/ExecutionDesk,
-        everything else to the MCP ToolRegistry.
+        """Execute one tool call (registry tools and ``trade_decide``).
 
         Fail closed (PRD Invariant #4): every call — custom or registry — is
         re-checked against ``permission_allowed`` for the *current* mode,
@@ -277,11 +208,6 @@ class UnifiedChatAgent:
             )
             return {"error": "tool not allowed in current mode"}
 
-        if name == "analyst_assess":
-            return self._handle_analyst_assess(self.rt, args)
-        if name == "execution_desk_execute":
-            return self._handle_execution_desk_execute(self.rt, args)
-
         try:
             validated = spec.validate_input(args)
         except Exception as exc:  # noqa: BLE001
@@ -298,38 +224,83 @@ class UnifiedChatAgent:
         except Exception as exc:  # noqa: BLE001
             return {"error": f"handler failed: {exc}"}
 
-    def _handle_analyst_assess(
-        self, rt: Runtime, args: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Run full multi-source analysis via Analyst."""
-        analyst = Analyst(rt)
-        result = analyst.assess(args["symbol"], args.get("timeframe", "M15"))
-        return {
-            "kind": "analysis",
-            "symbol": result.symbol,
-            "timeframe": result.timeframe,
-            "signal": result.signal,
-            "p_up": result.p_up,
-            "edge_atr": result.edge_atr,
-            "draft_id": result.draft_id,
-            "rationale": result.rationale,
-            "data": result.data,
-        }
+    def _trade_decide_spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="trade_decide",
+            permission="execute",
+            description=(
+                "Enter a trade from a draft. Restate the draft's lots, sl and tp exactly; "
+                "run plan_replay on the draft first. The decision is journaled and the "
+                "desk's guards decide whether it is sent."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "draft_id": {"type": "string"},
+                    "action": {"type": "string", "enum": ["LONG", "SHORT"]},
+                    "lots": {"type": "number"},
+                    "sl": {"type": "number"},
+                    "tp": {"type": "number"},
+                    "conviction": {"type": "number", "minimum": 0, "maximum": 1},
+                    "thesis": {"type": "string"},
+                    "evidence": {"type": "array", "items": {"type": "string"}},
+                    "invalidate_if": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": [
+                    "draft_id", "action", "lots", "sl", "tp",
+                    "conviction", "thesis", "evidence", "invalidate_if",
+                ],
+                "additionalProperties": False,
+            },
+            output_schema={
+                "type": "object",
+                "properties": {
+                    "executed": {"type": "boolean"},
+                    "decision_id": {"type": ["string", "null"]},
+                    "detail": {"type": "string"},
+                },
+                "required": ["executed", "decision_id", "detail"],
+                "additionalProperties": False,
+            },
+            timeout_s=30.0,
+            handler=self._trade_decide,
+        )
 
-    def _handle_execution_desk_execute(
-        self, rt: Runtime, args: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Execute a draft via ExecutionDesk."""
-        desk = ExecutionDesk(rt)
-        result = desk.execute(args["draft_id"])
+    def _trade_decide(self, rt: Runtime, args: dict[str, Any]) -> dict[str, Any]:
+        """Turn the chat's entry call into a journaled Decision and send it
+        through the cycle's path (``act_on_decision``): same draft checks,
+        same plan_replay requirement, same guards, outcome linked to it."""
+        draft = rt.store.get_draft(args["draft_id"])
+        if draft is None:
+            return {"executed": False, "decision_id": None, "detail": "draft not found"}
+        analysis = rt.store.get_analysis(draft["analysis_id"]) or {}
+        reference = float(draft["reference_price"])
+        stop = abs(reference - args["sl"])
+        decision = Decision(
+            symbol=str(analysis.get("symbol", "")),
+            timeframe=str(analysis.get("timeframe", "")),
+            action=args["action"],
+            conviction=args["conviction"],
+            thesis=args["thesis"],
+            evidence=args["evidence"],
+            failed_conditions=[],
+            entry=Entry(type="market", price=0.0),
+            risk=Risk(lots=args["lots"], sl=args["sl"], tp=args["tp"]),
+            expected_rr=round(abs(args["tp"] - reference) / stop, 2) if stop else 0.0,
+            invalidate_if=args["invalidate_if"],
+            links=Links(
+                analysis_id=draft["analysis_id"],
+                draft_id=args["draft_id"],
+                decision_id=uuid.uuid4().hex,
+            ),
+        )
+        executed, error, _, _ = act_on_decision(
+            rt, decision, meta={"tools_used": list(self._turn_tools)}, source="chat"
+        )
         return {
-            "kind": "execution",
-            "ok": result.ok,
-            "ticket": result.ticket,
-            "fill_price": result.fill_price,
-            "detail": result.detail,
-            "blocked": result.blocked,
-            "block_reason": result.block_reason,
+            "executed": executed,
+            "decision_id": decision.links.decision_id,
+            "detail": "sent" if executed else str(error),
         }
 
     def _build_messages(

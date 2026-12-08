@@ -205,6 +205,7 @@ Results go to `spikes/kronos_latency/results.md`.
 - [x] Execution core: one guarded send path, real P/L and R per close
 - [x] Day-trading session guard (New York time, flat before the rollover) and entry floors
 - [x] Plan replay (odds before entry, required for autonomous entries) and setup checks on closed bars
+- [x] Chat entries share the cycle's path (`trade_decide`: journaled decision, draft match, plan replay required)
 - [ ] MCP capability layer (pending orders expiring at flat-by, capability import)
 - [ ] Autonomous loop: persistent day plan, self-scheduled wake-ups, operator reports
 - [ ] P5 multi-symbol

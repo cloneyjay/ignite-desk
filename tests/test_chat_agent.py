@@ -24,13 +24,13 @@ def test_chat_agent_execute_tool_fails_closed_when_execute_not_allowed(rt):
     agent._get_tools()  # snapshot the session tool map
 
     result = agent._execute_tool(
-        ToolCall(id="tc_1", name="execution_desk_execute", arguments={"draft_id": "d1"})
+        ToolCall(id="tc_1", name="trade_decide", arguments={"draft_id": "d1"})
     )
     assert "not allowed" in result["error"]
 
     # A tool that is registered but gated out of the visible list is also refused
     result = agent._execute_tool(
-        ToolCall(id="tc_2", name="execution_place_order", arguments={"draft_id": "d1"})
+        ToolCall(id="tc_2", name="execution_close_position", arguments={"ticket": "1"})
     )
     assert "not allowed" in result["error"]
 
@@ -66,65 +66,6 @@ def test_unified_chat_agent_responds(rt):
     assert len(response.narrative) > 0
     assert isinstance(response.tool_calls, list)
     assert isinstance(response.structured, dict)
-
-
-def test_unified_chat_agent_detects_analysis_intent(rt):
-    """Market brief queries route through the LLM to analyst_assess."""
-    from backend.ignite.llm.client import LLMResult, ToolCall
-
-    class FakeLLM:
-        def complete(self, messages, tools=None, tool_choice="auto", **kwargs):
-            return LLMResult(
-                text="",
-                tool_calls=[
-                    ToolCall(
-                        id="tc_1",
-                        name="analyst_assess",
-                        arguments={"symbol": "XAUUSD", "timeframe": "M15"},
-                    )
-                ],
-                provider="fake",
-                model="fake",
-                latency_ms=1,
-            )
-
-    rt.llm = FakeLLM()  # type: ignore[method-assign]
-    agent = UnifiedChatAgent(rt)
-    response = agent.respond("session_1", "brief me on XAUUSD price action", [])
-
-    assert isinstance(response, ChatResponse)
-    assert isinstance(response.narrative, str)
-    assert len(response.tool_calls) > 0
-    assert response.tool_calls[0]["name"] == "analyst_assess"
-
-
-def test_unified_chat_agent_detects_outlook_intent(rt):
-    """Outlook queries route through the LLM to analyst_assess."""
-    from backend.ignite.llm.client import LLMResult, ToolCall
-
-    class FakeLLM:
-        def complete(self, messages, tools=None, tool_choice="auto", **kwargs):
-            return LLMResult(
-                text="",
-                tool_calls=[
-                    ToolCall(
-                        id="tc_1",
-                        name="analyst_assess",
-                        arguments={"symbol": "XAUUSD", "timeframe": "M15"},
-                    )
-                ],
-                provider="fake",
-                model="fake",
-                latency_ms=1,
-            )
-
-    rt.llm = FakeLLM()  # type: ignore[method-assign]
-    agent = UnifiedChatAgent(rt)
-    response = agent.respond("session_1", "what should i expect from gold this week", [])
-
-    assert isinstance(response, ChatResponse)
-    assert len(response.tool_calls) > 0
-    assert response.tool_calls[0]["name"] == "analyst_assess"
 
 
 def test_unified_chat_agent_identity(rt):

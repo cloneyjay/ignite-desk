@@ -288,78 +288,14 @@ CREATE INDEX IF NOT EXISTS idx_agent_positions_symbol
 CREATE INDEX IF NOT EXISTS idx_agent_positions_managed
     ON agent_positions (managed_by_agent);
 
--- Agent config overrides per symbol (optional)
-CREATE TABLE IF NOT EXISTS agent_symbol_config (
-    symbol      TEXT PRIMARY KEY,
-    config_json TEXT NOT NULL,
-    enabled     INTEGER NOT NULL DEFAULT 1
-);
-
--- Scratchpad: TTL-based key-value store for agent working memory
-CREATE TABLE IF NOT EXISTS scratchpad (
-    key         TEXT PRIMARY KEY,
-    value_json  TEXT NOT NULL,
-    created_at  TEXT NOT NULL,
-    expires_at  TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_scratchpad_expires
-    ON scratchpad (expires_at);
-
--- Episodic memory: append-only episodes (trades, analyses, decisions)
-CREATE TABLE IF NOT EXISTS episodic_memory (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    type        TEXT NOT NULL,           -- trade, analysis, decision, reflection
-    symbol      TEXT,
-    timeframe   TEXT,
-    payload_json TEXT NOT NULL,
-    outcome     TEXT,                    -- profit, loss, neutral
-    tags_json   TEXT,                    -- JSON array of tags
-    created_at  TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_episodic_symbol
-    ON episodic_memory (symbol);
-
-CREATE INDEX IF NOT EXISTS idx_episodic_type
-    ON episodic_memory (type);
-
-CREATE INDEX IF NOT EXISTS idx_episodic_created
-    ON episodic_memory (created_at);
-
--- Semantic memory: pattern/knowledge store with tags
-CREATE TABLE IF NOT EXISTS semantic_memory (
-    key         TEXT PRIMARY KEY,
-    value_json  TEXT NOT NULL,
-    tags_json   TEXT,                    -- JSON array of tags
-    confidence  REAL DEFAULT 1.0,
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_semantic_tags
-    ON semantic_memory (tags_json);
-
--- Procedural memory: condition-action rules with confidence
-CREATE TABLE IF NOT EXISTS procedural_memory (
-    trigger     TEXT PRIMARY KEY,
-    action      TEXT NOT NULL,
-    condition_json TEXT NOT NULL,
-    confidence  REAL DEFAULT 1.0,
-    use_count   INTEGER DEFAULT 0,
-    success_count INTEGER DEFAULT 0,
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
-);
-
--- Agent auto-memory: capped index with two-step save
-CREATE TABLE IF NOT EXISTS agent_memory (
-    id TEXT PRIMARY KEY,
-    key TEXT NOT NULL,
-    content_json TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    access_count INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE INDEX IF NOT EXISTS idx_agent_memory_key ON agent_memory (key);
-CREATE INDEX IF NOT EXISTS idx_agent_memory_access ON agent_memory (access_count DESC, created_at DESC);
+-- Tables of removed features (never-used memory layers, per-symbol config,
+-- the Strategies feature). All were empty; dropped so old databases match.
+DROP TABLE IF EXISTS agent_symbol_config;
+DROP TABLE IF EXISTS scratchpad;
+DROP TABLE IF EXISTS episodic_memory;
+DROP TABLE IF EXISTS semantic_memory;
+DROP TABLE IF EXISTS procedural_memory;
+DROP TABLE IF EXISTS agent_memory;
+DROP TABLE IF EXISTS strategy_backtests;
+DROP TABLE IF EXISTS strategy_versions;
+DROP TABLE IF EXISTS strategies;

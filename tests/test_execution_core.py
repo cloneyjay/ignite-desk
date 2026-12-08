@@ -9,9 +9,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from backend.ignite.agent.config import AgentConfig
 from backend.ignite.agent.decision import Decision, Entry, Links, Risk
-from backend.ignite.agent.engine import AgentEngine
+from backend.ignite.agent.engine import validate_entry
 from backend.ignite.agent.position_manager import PositionManager
 from backend.ignite.services.execution import (
     ExecutionError,
@@ -74,9 +73,8 @@ def test_engine_accepts_long_draft_for_long_decision(rt):
     """Was: engine compared 'long' against 'buy' and called it a mismatch."""
     draft = _llm_draft(rt, side="buy")
     rt.store.save_replay(draft["id"], {"target_first": 0.5})
-    engine = AgentEngine(rt, AgentConfig())
-    assert engine._validate_entry(_decision("LONG", draft["id"])) is None
-    assert engine._validate_entry(_decision("SHORT", draft["id"])) is not None
+    assert validate_entry(rt, _decision("LONG", draft["id"])) is None
+    assert validate_entry(rt, _decision("SHORT", draft["id"])) is not None
 
 
 # ------------------------------------------------------------- one send path
@@ -125,13 +123,15 @@ def test_unprotected_fill_is_flattened_on_the_real_path(rt):
 
 
 def test_cycle_llm_cannot_place_orders_mid_loop(rt):
-    """Entries come only from the final decision, matched against its draft."""
+    """Entries come only from a journaled decision, matched against its draft:
+    the shared registry has no tool that sends an entry."""
     from backend.ignite.agent.orchestrator import Orchestrator
 
     _enable_agent(rt)
     orch = Orchestrator(rt)
-    assert "execution_place_order" not in {t.name for t in orch._tools()}
-    result = orch._execute_tool("execution_place_order", {"draft_id": "x"}, "dec-1")
+    names = {t.name for t in orch._tools()}
+    assert not names & {"execution_place_order", "trade_decide"}
+    result = orch._execute_tool("trade_decide", {"draft_id": "x"}, "dec-1")
     assert "error" in result
     assert not rt.mcp.called("trade_send_market_order")
 
@@ -268,3 +268,52 @@ def test_tool_budget_cut_still_answers_every_tool_call(rt):
     requested = {tc["id"] for m in final_messages if m.get("tool_calls") for tc in m["tool_calls"]}
     answered = {m["tool_call_id"] for m in final_messages if m.get("role") == "tool"}
     assert requested == answered
+
+
+# ----------------------------------------------------------- chat entries
+
+
+def _chat_entry_args(draft, **extra):
+    return {
+        "draft_id": draft["id"], "action": "LONG", "lots": draft["lots"],
+        "sl": draft["sl"], "tp": draft["tp"], "conviction": 0.6,
+        "thesis": "t", "evidence": ["e"], "invalidate_if": ["i"], **extra,
+    }
+
+
+def test_chat_entry_without_replay_is_journaled_not_sent(rt):
+    """Was: chat execute tools sent a draft with no decision row and no replay."""
+    from backend.ignite.agent.chat_agent import UnifiedChatAgent
+
+    _enable_agent(rt, operating_mode="autonomous")
+    draft = _llm_draft(rt)
+    out = UnifiedChatAgent(rt)._trade_decide(rt, _chat_entry_args(draft))
+    assert out["executed"] is False and out["detail"].startswith("no_plan_replay")
+    assert not rt.mcp.called("trade_send_market_order")
+    row = rt.store.agent_decisions(limit=1)[0]
+    assert row["id"] == out["decision_id"] and not row["executed"]
+    assert row["attribution"]["source"] == "chat"
+
+
+def test_chat_entry_with_replay_goes_through_the_one_path(rt):
+    from backend.ignite.agent.chat_agent import UnifiedChatAgent
+
+    _enable_agent(rt, operating_mode="autonomous")
+    draft = _llm_draft(rt)
+    rt.store.save_replay(draft["id"], {"target_first": 0.5})
+    out = UnifiedChatAgent(rt)._trade_decide(rt, _chat_entry_args(draft))
+    assert out["executed"] is True
+    assert len(rt.mcp.called("trade_send_market_order")) == 1
+    assert rt.store.agent_decisions(limit=1)[0]["executed"]
+    assert rt.store.order(out["decision_id"]) is not None  # orders.id = decision id
+
+
+def test_chat_entry_must_restate_the_draft_risk(rt):
+    from backend.ignite.agent.chat_agent import UnifiedChatAgent
+
+    _enable_agent(rt, operating_mode="autonomous")
+    draft = _llm_draft(rt)
+    rt.store.save_replay(draft["id"], {"target_first": 0.5})
+    out = UnifiedChatAgent(rt)._trade_decide(rt, _chat_entry_args(draft, lots=0.5))
+    assert out["executed"] is False and "mismatch" in out["detail"]
+    assert not rt.mcp.called("trade_send_market_order")

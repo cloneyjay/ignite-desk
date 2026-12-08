@@ -68,17 +68,17 @@ box(45, 1075, 220, 90, ["Phase 3", "day plan · watches", "wake-ups · reports"]
 # ---------------------------------------------------------------- column B
 group(330, 140, 430, 600, "One brain · LLMHarness")
 box(345, 180, 400, 95, ["AgentEngine → Orchestrator", "scheduled cycle · session line · feedback", "entry needs a matching, replayed draft"], "brain")
-box(345, 295, 400, 60, ["UnifiedChatAgent (chat turns)"], "brain")
+box(345, 295, 400, 60, ["UnifiedChatAgent (chat turns)", "enters only via trade_decide"], "brain")
 box(345, 405, 250, 120, ["LLMHarness", "tool loop", "step / tool / time budgets"], "brain")
 box(615, 405, 130, 120, ["LLM provider", "chain", "OpenAI-", "compatible"], "ext")
-box(345, 580, 400, 140, ["Decision · strict JSON schema", "LONG · SHORT · NO_TRADE", "WAIT · CLOSE · MODIFY", "thesis · evidence · lots · SL · TP"], "brain")
+box(345, 580, 400, 140, ["Decision · strict JSON schema", "cycle answer or chat trade_decide", "LONG · SHORT · NO_TRADE · WAIT · CLOSE", "thesis · evidence · lots · SL · TP"], "brain")
 
 # ---------------------------------------------------------------- column C
 group(815, 140, 470, 690, "Tool layer")
 box(850, 180, 420, 100, ["permission_allowed (fail-closed)", "read · prepare · execute", "mode · kill switch · autonomy 0–2"], "guard")
-box(850, 305, 420, 165, ["Read tools", "account · positions · quote · bars", "spec · market_structure", "news_calendar · news_headlines", "forecast_run · analysis_run (Kronos)"])
-box(850, 490, 420, 85, ["Prepare tools", "draft_create · risk_evaluate", "memory"])
-box(850, 595, 420, 95, ["Execute tools", "modify · close", "place: chat only, never inside the cycle"])
+box(850, 305, 420, 165, ["Read tools", "account · positions · quote · bars", "spec · market_structure", "news_calendar · news_headlines", "position_list · position_history"])
+box(850, 490, 420, 85, ["Prepare tools", "forecast_run · analysis_run (Kronos)", "draft_create · draft_evaluate · risk_evaluate"])
+box(850, 595, 420, 95, ["Execute tools", "modify · close", "no entry tool: entries are decisions"])
 box(850, 705, 420, 60, ["plan_replay (odds) · setup_check (closed bars)"])
 box(850, 775, 420, 45, ["next: pending orders · MCP capability import"], "planned")
 
@@ -118,7 +118,7 @@ for i, (style, text) in enumerate(items):
 # ---------------------------------------------------------------- bottom row
 group(330, 990, 720, 240, "SQLite (WAL) · local")
 box(345, 1035, 220, 170, ["Decision journal", "audit · events", "every decision,", "NO_TRADE included"], "store")
-box(580, 1035, 220, 170, ["config (guards)", "drafts · memory", "settings"], "store")
+box(580, 1035, 220, 170, ["config (guards)", "drafts · replays", "settings"], "store")
 box(815, 1035, 220, 170, ["orders", "id = decision id", "agent_positions", "initial risk · P/L · R"], "store")
 group(1080, 990, 1340, 240, "Evaluation · earned autonomy")
 box(1095, 1035, 300, 170, ["Outcomes in R", "per decision"], "store")

@@ -87,6 +87,130 @@ def _risk_mismatch(draft: dict[str, Any], risk: Any) -> str | None:
     return None
 
 
+def validate_entry(rt: Runtime, decision: Decision) -> str | None:
+    """The LLM's stated decision must match the draft it wants executed.
+
+    Side, symbol, lots, SL and TP are all checked: the numbers that reach
+    the broker must be the numbers the decision states (PRD Invariant #3/#6).
+    Returns an error string (fail closed) or None when consistent.
+    """
+    draft_id = decision.links.draft_id
+    if not draft_id:
+        return "no draft: autonomous execution requires a draft"
+    draft = rt.store.get_draft(draft_id)
+    if draft is None:
+        return f"draft_not_found: {draft_id}"
+    expires_at = draft.get("expires_at")
+    if expires_at:
+        try:
+            exp = datetime.fromisoformat(expires_at)
+        except ValueError:
+            return "draft_expiry_check_failed"
+        if exp.tzinfo is None:
+            exp = exp.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) > exp:
+            return f"draft_expired: {draft_id}"
+    expected = _SIDE_FOR_ACTION[decision.action]
+    try:
+        draft_side = normalize_side(str(draft.get("side", "")))
+    except ExecutionError:
+        draft_side = None
+    if draft_side != expected:
+        return (
+            f"decision_draft_mismatch: decision {decision.action} "
+            f"but draft side is {draft.get('side')}"
+        )
+    if draft.get("symbol") not in (None, decision.symbol):
+        return "decision_draft_mismatch: symbol differs"
+    risk_error = _risk_mismatch(draft, decision.risk)
+    if risk_error is not None:
+        return risk_error
+    # The LLM weighs the odds; the harness only makes sure it looked.
+    if not draft.get("replay_json"):
+        return f"no_plan_replay: run plan_replay on draft {draft_id} before entering"
+    return None
+
+
+def _signal_numbers(rt: Runtime, analysis_id: str | None) -> tuple[float, float]:
+    """Kronos numbers the LLM saw, for the journal. 0.0 when unavailable."""
+    if not analysis_id:
+        return 0.0, 0.0
+    try:
+        row = rt.store.get_analysis(analysis_id) or {}
+    except Exception:  # noqa: BLE001 - journal only
+        return 0.0, 0.0
+    return float(row.get("p_up") or 0.0), float(row.get("edge_atr") or 0.0)
+
+
+def act_on_decision(
+    rt: Runtime, decision: Decision, *, meta: dict[str, Any], source: str
+) -> tuple[bool, str | None, float, float]:
+    """The one way an LLM decision becomes an order: validate, execute, journal.
+
+    Shared by the scheduled cycle and chat, so every agent entry has a
+    journaled decision (Goal 5 outcome linkage) and passes the same checks.
+    Only ``autonomous`` mode executes; other modes journal a shadow decision.
+    Returns (executed, execution_error, p_up, edge_atr).
+    """
+    mode = rt.config().operating_mode
+    is_entry = decision.action in ("LONG", "SHORT")
+    p_up, edge_atr = _signal_numbers(rt, decision.links.analysis_id)
+
+    executed = False
+    execution_error: str | None = None
+    if is_entry:
+        if mode != "autonomous":
+            execution_error = f"shadow: {mode} mode does not execute"
+        else:
+            execution_error = validate_entry(rt, decision)
+            if execution_error is None:
+                try:
+                    execute_draft_autonomous(
+                        rt,
+                        str(decision.links.draft_id),
+                        decision_id=decision.links.decision_id,
+                    )
+                    executed = True
+                except ExecutionError as exc:
+                    execution_error = f"{exc.code}: {exc.detail}"
+
+    rt.store.insert_agent_decision(
+        {
+            "id": decision.links.decision_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "symbol": decision.symbol,
+            "timeframe": decision.timeframe,
+            "analysis_id": decision.links.analysis_id,
+            "signal_side": decision.action if is_entry else "NONE",
+            "p_up": p_up,
+            "edge_atr": edge_atr,
+            "decision": decision.action,
+            "confidence": decision.conviction,
+            "reasoning": decision.thesis,
+            "executed": executed,
+            "execution_error": execution_error,
+            "draft_id": decision.links.draft_id,
+            "attribution_json": json.dumps(
+                {
+                    "source": source,
+                    "provider": meta.get("provider"),
+                    "model": meta.get("model"),
+                    "operating_mode": mode,
+                    "execution_mode": rt.config().execution_mode,
+                    "tools_used": meta.get("tools_used", []),
+                    "invalidate_if": decision.invalidate_if,
+                    "evidence": decision.evidence,
+                    "expected_rr": decision.expected_rr,
+                }
+            ),
+            "fundamental_json": "{}",
+            "technical_json": "{}",
+            "risk_json": json.dumps(rt.risk_config().__dict__),
+        }
+    )
+    return executed, execution_error, p_up, edge_atr
+
+
 class AgentEngine:
     """Drives scheduled LLM trading cycles."""
 
@@ -164,9 +288,11 @@ class AgentEngine:
 
     def analyse_symbol(self, symbol: str, timeframe: str) -> "SymbolDecision":
         """Ask the LLM for a decision on one symbol, journal it, execute if allowed."""
-        mode = self.rt.config().operating_mode
         orchestrator = Orchestrator(self.rt)
-        decision = orchestrator.run_cycle(symbol, timeframe)
+        # The cycle's symbol is the broker's exact name; the journal keys on it.
+        decision = orchestrator.run_cycle(symbol, timeframe).model_copy(
+            update={"symbol": symbol, "timeframe": timeframe}
+        )
         meta = orchestrator.last_run
 
         # Goal 5: pin the decision harness (provider, model, prompt, tools).
@@ -187,60 +313,10 @@ class AgentEngine:
             )
             self.rt.store.set_setting("agent_eval_fingerprint", fingerprint)
 
-        is_entry = decision.action in ("LONG", "SHORT")
-        p_up, edge_atr = self._signal_numbers(decision.links.analysis_id)
-
-        executed = False
-        execution_error: str | None = None
-        if is_entry:
-            if mode != "autonomous":
-                execution_error = f"shadow: {mode} mode does not execute"
-            else:
-                execution_error = self._validate_entry(decision)
-                if execution_error is None:
-                    try:
-                        execute_draft_autonomous(
-                            self.rt,
-                            str(decision.links.draft_id),
-                            decision_id=decision.links.decision_id,
-                        )
-                        executed = True
-                    except ExecutionError as exc:
-                        execution_error = f"{exc.code}: {exc.detail}"
-
-        self.rt.store.insert_agent_decision(
-            {
-                "id": decision.links.decision_id,
-                "created_at": datetime.now(timezone.utc).isoformat(),
-                "symbol": symbol,
-                "timeframe": timeframe,
-                "analysis_id": decision.links.analysis_id,
-                "signal_side": decision.action if is_entry else "NONE",
-                "p_up": p_up,
-                "edge_atr": edge_atr,
-                "decision": decision.action,
-                "confidence": decision.conviction,
-                "reasoning": decision.thesis,
-                "executed": executed,
-                "execution_error": execution_error,
-                "draft_id": decision.links.draft_id,
-                "attribution_json": json.dumps(
-                    {
-                        "provider": meta.get("provider"),
-                        "model": meta.get("model"),
-                        "operating_mode": mode,
-                        "execution_mode": self.rt.config().execution_mode,
-                        "tools_used": meta.get("tools_used", []),
-                        "invalidate_if": decision.invalidate_if,
-                        "evidence": decision.evidence,
-                        "expected_rr": decision.expected_rr,
-                    }
-                ),
-                "fundamental_json": "{}",
-                "technical_json": "{}",
-                "risk_json": json.dumps(self.rt.risk_config().__dict__),
-            }
+        executed, execution_error, p_up, edge_atr = act_on_decision(
+            self.rt, decision, meta=meta, source="cycle"
         )
+        is_entry = decision.action in ("LONG", "SHORT")
 
         return SymbolDecision(
             symbol=symbol,
@@ -255,67 +331,6 @@ class AgentEngine:
             executed=executed,
             error=execution_error,
         )
-
-    # ------------------------------------------------------------ entry checks
-
-    def _validate_entry(self, decision: Decision) -> str | None:
-        """The LLM's stated decision must match the draft it wants executed.
-
-        Side, symbol, lots, SL and TP are all checked: the numbers that reach
-        the broker must be the numbers the decision states (PRD Invariant #3/#6).
-        Returns an error string (fail closed) or None when consistent.
-        """
-        draft_id = decision.links.draft_id
-        if draft_id is None or draft_id == "":
-            return "no draft: autonomous execution requires a draft"
-        draft = self.rt.store.get_draft(draft_id)
-        if draft is None:
-            return f"draft_not_found: {draft_id}"
-        # Draft expiry check
-        expires_at = draft.get("expires_at")
-        if expires_at:
-            from backend.ignite.store.db import utc_now
-            from datetime import datetime, timezone
-            try:
-                exp = datetime.fromisoformat(expires_at)
-                now = datetime.fromisoformat(utc_now())
-                if exp.tzinfo is None:
-                    exp = exp.replace(tzinfo=timezone.utc)
-                if now.tzinfo is None:
-                    now = now.replace(tzinfo=timezone.utc)
-                if now > exp:
-                    return f"draft_expired: {draft_id}"
-            except Exception:
-                return "draft_expiry_check_failed"
-        expected = _SIDE_FOR_ACTION[decision.action]
-        try:
-            draft_side = normalize_side(str(draft.get("side", "")))
-        except ExecutionError:
-            draft_side = None
-        if draft_side != expected:
-            return (
-                f"decision_draft_mismatch: decision {decision.action} "
-                f"but draft side is {draft.get('side')}"
-            )
-        if draft.get("symbol") not in (None, decision.symbol):
-            return "decision_draft_mismatch: symbol differs"
-        risk_error = _risk_mismatch(draft, decision.risk)
-        if risk_error is not None:
-            return risk_error
-        # The LLM weighs the odds; the harness only makes sure it looked.
-        if not draft.get("replay_json"):
-            return f"no_plan_replay: run plan_replay on draft {draft_id} before entering"
-        return None
-
-    def _signal_numbers(self, analysis_id: str | None) -> tuple[float, float]:
-        """Kronos numbers the LLM saw, for the journal. 0.0 when unavailable."""
-        if not analysis_id:
-            return 0.0, 0.0
-        try:
-            row = self.rt.store.get_analysis(analysis_id) or {}
-        except Exception:  # noqa: BLE001 - journal only
-            return 0.0, 0.0
-        return float(row.get("p_up") or 0.0), float(row.get("edge_atr") or 0.0)
 
     # ------------------------------------------------------------------ config
 

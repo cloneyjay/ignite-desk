@@ -74,3 +74,18 @@ def test_short_levels_are_ordered_correctly():
 def test_zero_atr_is_refused():
     draft = plan("long", 4000.0, atr=0.0, equity=3000.0, spec=XAU, spread_points=13)
     assert draft.blocked
+
+
+def test_risk_evaluate_tool_measures_from_the_live_price(rt):
+    """Was: stop distance measured from 0, so 0.01 lot of gold 'risked' ~$3,900."""
+    import asyncio
+
+    from backend.ignite.agent.tools import ToolRegistry
+
+    bid, ask = rt.quote("XAUUSD")
+    contract = rt.spec("XAUUSD").contract_size
+    equity = float(rt.account()["equity"])
+    args = {"symbol": "XAUUSD", "side": "buy", "lots": 0.01, "sl": ask - 5.0, "tp": ask + 10.0}
+    out = asyncio.run(ToolRegistry().get("risk_evaluate").handler(rt, args))
+    assert out["risk_usd"] == round(5.0 * 0.01 * contract, 2)
+    assert out["risk_pct"] == round(out["risk_usd"] / equity, 6)

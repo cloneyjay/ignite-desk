@@ -11,7 +11,7 @@ The analogy is the design rule:
 | Claude Code | Ignite Desk |
 |---|---|
 | LLM writes code | LLM analyses markets and trades |
-| Tools: read/edit files, shell, search | Tools: Kronos forecast, MT5 MCP (quotes, bars, calendar, orders), news, memory |
+| Tools: read/edit files, shell, search | Tools: Kronos forecast, MT5 MCP (quotes, bars, calendar, orders), news, plan replay |
 | Permission gate on every tool call | One permission gate (`read` / `prepare` / `execute`) on every tool call |
 | The model is the engineer; the harness keeps it safe, bounded and observable | The model is the trader; the harness keeps it safe, bounded and observable |
 | Success = working software | Success = **profitable trading**, measured |
@@ -80,7 +80,7 @@ These are the rules an agent must not break while "improving" the code. If a tas
 
 ## Goal 3 — LLM-accessible tool harness
 
-**Statement:** Kronos, the MT5 MCP server (market data, calendar, execution), news, plan replay, setup checks and memory are tools the LLM discovers and calls. Intelligence comes from the LLM choosing and weighing tools.
+**Statement:** Kronos, the MT5 MCP server (market data, calendar, execution), news, plan replay and setup checks are tools the LLM discovers and calls. Intelligence comes from the LLM choosing and weighing tools.
 
 **Success criteria:**
 - One `ToolRegistry` with typed input/output schemas and timeouts.
@@ -124,6 +124,7 @@ These are the rules an agent must not break while "improving" the code. If a tas
 
 **Success criteria:**
 - Memory layers stay separate: instruction memory (human-curated), auto-memory (agent-written, capped index), session extraction (two-step save).
+  *Status:* instruction memory (system prompts) and the decision journal fed back each cycle exist. Agent-written memory is open: the earlier memory tools were never used and `memory_save` could not save, so they were removed. It returns as one store that is read into the context pack, after the journal shows what is worth remembering.
 - Context is a budget: capped variable-length blocks, truncation recovery pointers, history trimming before long-running loops.
 - Skills are lazy-loaded; discovery is budget-capped.
 - Bypass-immune rules protect execution paths before any auto-approve mode ships.

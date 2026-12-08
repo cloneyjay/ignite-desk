@@ -99,11 +99,11 @@ def test_registry_get_allowed_fails_closed():
     """PRD Invariant #4: execution-time lookup re-checks the permission gate."""
     registry = ToolRegistry()
     # execute tool, allowed in autonomous + kill switch off + autonomy 2
-    assert registry.get_allowed("execution_place_order", "autonomous", False, 2) is not None
+    assert registry.get_allowed("execution_close_position", "autonomous", False, 2) is not None
     # same tool blocked by each condition
-    assert registry.get_allowed("execution_place_order", "prepare", False, 2) is None
-    assert registry.get_allowed("execution_place_order", "autonomous", True, 2) is None
-    assert registry.get_allowed("execution_place_order", "autonomous", False, 1) is None
+    assert registry.get_allowed("execution_close_position", "prepare", False, 2) is None
+    assert registry.get_allowed("execution_close_position", "autonomous", True, 2) is None
+    assert registry.get_allowed("execution_close_position", "autonomous", False, 1) is None
     # unknown tool -> None
     assert registry.get_allowed("no_such_tool", "autonomous", False, 2) is None
 
@@ -115,7 +115,7 @@ def test_orchestrator_blocks_execute_tool_when_not_allowed():
     rt.kill_switch = lambda: True  # execute tools are gated out
     orch = Orchestrator(rt, max_steps=3, max_tool_calls=10, deadline_s=90.0)
     result = orch._execute_tool(
-        "execution_place_order", {"draft_id": "d1"}, "dec1"
+        "execution_close_position", {"ticket": "1"}, "dec1"
     )
     assert "not allowed" in result["error"]
     # and the rejection is journaled

@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from backend.ignite.agent.decision import Decision, Entry, Links, Risk
-from backend.ignite.agent.engine import AgentEngine, loss_streak_result
+from backend.ignite.agent.engine import loss_streak_result, validate_entry
 
 
 def _decision(action: str, draft_id: str | None) -> Decision:
@@ -21,9 +21,8 @@ def _decision(action: str, draft_id: str | None) -> Decision:
     )
 
 
-def _engine(draft: dict | None) -> AgentEngine:
-    rt = SimpleNamespace(store=SimpleNamespace(get_draft=lambda _id: draft))
-    return AgentEngine(rt, None)  # type: ignore[arg-type]
+def _rt(draft: dict | None) -> SimpleNamespace:
+    return SimpleNamespace(store=SimpleNamespace(get_draft=lambda _id: draft))
 
 
 def test_loss_streak_blocks_after_limit():
@@ -112,47 +111,46 @@ def test_loss_streak_resets_on_win():
 
 
 def test_entry_requires_draft():
-    assert "no draft" in _engine(None)._validate_entry(_decision("LONG", None))
+    assert "no draft" in validate_entry(_rt(None), _decision("LONG", None))
 
 
 def test_entry_side_must_match_draft():
-    eng = _engine({"side": "sell"})
-    err = eng._validate_entry(_decision("LONG", "x"))
+    err = validate_entry(_rt({"side": "sell"}), _decision("LONG", "x"))
     assert err and "mismatch" in err
 
 
 def test_entry_matching_draft_ok():
     draft = {"side": "buy", "lots": 0.01, "sl": 1.0, "tp": 2.0, "replay_json": "{}"}
-    assert _engine(draft)._validate_entry(_decision("LONG", "x")) is None
+    assert validate_entry(_rt(draft), _decision("LONG", "x")) is None
     sell_draft = {"side": "sell", "lots": 0.01, "sl": 1.0, "tp": 2.0, "replay_json": "{}"}
-    assert _engine(sell_draft)._validate_entry(_decision("SHORT", "x")) is None
+    assert validate_entry(_rt(sell_draft), _decision("SHORT", "x")) is None
 
 
 def test_entry_needs_a_plan_replay():
     draft = {"side": "buy", "lots": 0.01, "sl": 1.0, "tp": 2.0}
-    err = _engine(draft)._validate_entry(_decision("LONG", "x"))
+    err = validate_entry(_rt(draft), _decision("LONG", "x"))
     assert err and err.startswith("no_plan_replay")
 
 
 def test_entry_lots_must_match_draft():
     draft = {"side": "buy", "lots": 0.5, "sl": 1.0, "tp": 2.0}
-    err = _engine(draft)._validate_entry(_decision("LONG", "x"))
+    err = validate_entry(_rt(draft), _decision("LONG", "x"))
     assert err and "lots" in err and "mismatch" in err
 
 
 def test_entry_sl_must_match_draft():
     draft = {"side": "buy", "lots": 0.01, "sl": 9.0, "tp": 2.0}
-    err = _engine(draft)._validate_entry(_decision("LONG", "x"))
+    err = validate_entry(_rt(draft), _decision("LONG", "x"))
     assert err and "sl" in err and "mismatch" in err
 
 
 def test_entry_tp_must_match_draft():
     draft = {"side": "buy", "lots": 0.01, "sl": 1.0, "tp": 9.0}
-    err = _engine(draft)._validate_entry(_decision("LONG", "x"))
+    err = validate_entry(_rt(draft), _decision("LONG", "x"))
     assert err and "tp" in err and "mismatch" in err
 
 
 def test_entry_missing_draft_risk_fails_closed():
     """A draft without risk numbers is a mismatch, never a pass (fail closed)."""
-    err = _engine({"side": "buy"})._validate_entry(_decision("LONG", "x"))
+    err = validate_entry(_rt({"side": "buy"}), _decision("LONG", "x"))
     assert err and "mismatch" in err

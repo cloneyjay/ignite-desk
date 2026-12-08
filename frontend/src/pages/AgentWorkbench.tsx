@@ -64,7 +64,7 @@ export default function AgentWorkbench({ streamStatus }: { streamStatus: StreamS
       </aside>
 
       <main className="min-w-0">
-        <ChatWorkspace streamStatus={streamStatus} activeId={activeId} />
+        <ChatWorkspace streamStatus={streamStatus} activeId={activeId} onSessionStarted={setSelectedId} />
       </main>
 
       <aside className="hidden lg:block min-w-0">
@@ -127,7 +127,15 @@ function SessionHistory({
   );
 }
 
-function ChatWorkspace({ streamStatus, activeId }: { streamStatus: StreamStatus; activeId: string | null }) {
+function ChatWorkspace({
+  streamStatus,
+  activeId,
+  onSessionStarted,
+}: {
+  streamStatus: StreamStatus;
+  activeId: string | null;
+  onSessionStarted: (id: string) => void;
+}) {
   const messages = useAgentMessages(activeId);
   const chat = useAgentChat();
   const [draft, setDraft] = useState("");
@@ -137,10 +145,14 @@ function ChatWorkspace({ streamStatus, activeId }: { streamStatus: StreamStatus;
 
   const submit = (text: string) => {
     const value = text.trim();
-    if (!value || chat.isPending || !activeId) return;
+    if (!value || chat.isPending) return;
     setDraft("");
     setChatError(null);
+    // No chat yet: the API starts one, titled from this message.
     chat.mutate({ text: value, sessionId: activeId }, {
+      onSuccess: (response) => {
+        if (!activeId) onSessionStarted(response.session_id);
+      },
       onError: (e) => setChatError(e instanceof ApiError ? e.message : String(e)),
     });
   };
@@ -207,7 +219,7 @@ function ChatWorkspace({ streamStatus, activeId }: { streamStatus: StreamStatus;
       <div className="border-t border-line/70 p-4 space-y-2">
         <div className="flex flex-wrap gap-1.5">
           {QUICK_PROMPTS.map((p) => (
-            <button key={p} disabled={chat.isPending || !activeId} onClick={() => submit(p)} className="rounded border border-line/60 bg-ink-800/60 px-2 py-1 text-[10.5px] text-fog hover:border-gold-500/50">
+            <button key={p} disabled={chat.isPending} onClick={() => submit(p)} className="rounded border border-line/60 bg-ink-800/60 px-2 py-1 text-[10.5px] text-fog hover:border-gold-500/50">
               {p}
             </button>
           ))}
@@ -219,11 +231,11 @@ function ChatWorkspace({ streamStatus, activeId }: { streamStatus: StreamStatus;
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(draft); } }}
             rows={2}
-            disabled={chat.isPending || !activeId}
+            disabled={chat.isPending}
             placeholder="Talk to Aegus…"
             className="field min-h-[52px] flex-1 resize-none"
           />
-          <Button type="submit" variant="primary" loading={chat.isPending} disabled={!draft.trim() || !activeId}>
+          <Button type="submit" variant="primary" loading={chat.isPending} disabled={!draft.trim()}>
             <BoltIcon className="h-3.5 w-3.5" /> Send
           </Button>
         </form>
@@ -361,7 +373,6 @@ function ExecutionBubble({
 }
 
 function RightRail() {
-  const [tab, setTab] = useState<"context" | "tools" | "memory">("context");
   const status = useAgentStatus();
   const overview = useAgentOverview();
   const health = useHealth();
@@ -371,23 +382,14 @@ function RightRail() {
 
   return (
     <div className="space-y-4">
-      <div className="flex border-b border-line/70">
-        {(["context", "tools", "memory"] as const).map((t) => (
-          <button key={t} onClick={() => setTab(t)} className={`px-3 py-2 text-[11px] capitalize ${tab === t ? "text-gold-300 border-b border-gold-500" : "text-fog"}`}>{t}</button>
-        ))}
-      </div>
-      {tab === "context" && (
-        <Panel title="Live context">
-          <Row label="Equity" value={money(account?.equity)} />
-          <Row label="Floating P/L" value={signedMoney(account?.profit)} />
-          <Row label="Open risk" value={money(risk?.open_risk_usd)} />
-          <Row label="Risk used" value={`${percent(risk?.open_risk_pct)} / ${percent(risk?.cap_pct)}`} />
-          <Row label="Worker" value={dateTime(status.data?.worker_heartbeat)} />
-          <Row label="Kronos" value={health.data?.kronos.ready ? "ready" : "offline"} />
-        </Panel>
-      )}
-      {tab === "tools" && <Panel title="Tools"><div className="text-[12px] text-fog">No tool calls yet.</div></Panel>}
-      {tab === "memory" && <Panel title="Memory"><div className="text-[12px] text-fog">Memory view.</div></Panel>}
+      <Panel title="Live context">
+        <Row label="Equity" value={money(account?.equity)} />
+        <Row label="Floating P/L" value={signedMoney(account?.profit)} />
+        <Row label="Open risk" value={money(risk?.open_risk_usd)} />
+        <Row label="Risk used" value={`${percent(risk?.open_risk_pct)} / ${percent(risk?.cap_pct)}`} />
+        <Row label="Worker" value={dateTime(status.data?.worker_heartbeat)} />
+        <Row label="Kronos" value={health.data?.kronos.ready ? "ready" : "offline"} />
+      </Panel>
       <EvaluationPanel />
     </div>
   );

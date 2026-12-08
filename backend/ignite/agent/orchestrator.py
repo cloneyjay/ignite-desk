@@ -69,12 +69,6 @@ Final response: ONLY a JSON object, no prose, matching the Decision schema exact
 Use the decision_id given in the user message."""
 
 
-# Entries in the scheduled cycle come only from the final decision, which the
-# engine matches against its draft before executing (PRD Goal 2). Letting the
-# loop place an order mid-turn would skip that match and the decision journal.
-CYCLE_FORBIDDEN_TOOLS = frozenset({"execution_place_order"})
-
-
 @dataclass
 class OrchestratorConfig:
     max_steps: int = 8
@@ -151,15 +145,12 @@ class Orchestrator:
     # ------------------------------------------------------------------ tools
 
     def _tools(self) -> list:
-        """Tools the cycle LLM may see right now (gated, minus entry tools)."""
+        """Tools the cycle LLM may see right now (gated). The registry has no
+        entry tool: entries come only from the final decision (act_on_decision)."""
         config = self.rt.config()
-        return [
-            spec
-            for spec in self.rt.tool_registry.get_available(
-                config.operating_mode, self.rt.kill_switch(), config.autonomy_level
-            )
-            if spec.name not in CYCLE_FORBIDDEN_TOOLS
-        ]
+        return self.rt.tool_registry.get_available(
+            config.operating_mode, self.rt.kill_switch(), config.autonomy_level
+        )
 
     def _execute_tool(
         self, name: str, args: dict[str, Any], decision_id: str
@@ -170,14 +161,12 @@ class Orchestrator:
         permission must be allowed for the current mode/kill-switch/autonomy
         — visibility filtering alone is not a permission gate.
         """
-        tool = None
-        if name not in CYCLE_FORBIDDEN_TOOLS:
-            tool = self.rt.tool_registry.get_allowed(
-                name,
-                self.rt.config().operating_mode,
-                self.rt.kill_switch(),
-                self.rt.config().autonomy_level,
-            )
+        tool = self.rt.tool_registry.get_allowed(
+            name,
+            self.rt.config().operating_mode,
+            self.rt.kill_switch(),
+            self.rt.config().autonomy_level,
+        )
         if tool is None:
             registered = self.rt.tool_registry.get(name) is not None
             result = {

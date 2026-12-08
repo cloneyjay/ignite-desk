@@ -40,8 +40,8 @@ class LLMHarness:
     """Bounded LLM tool-calling loop shared by chat and autonomous mode.
 
     ``execute`` is a callable ``(tool_name, arguments) -> dict`` supplied by
-    the caller (chat routes custom tools to Analyst/ExecutionDesk; the
-    orchestrator routes everything through the ToolRegistry). ``tool_specs``
+    the caller (chat adds ``trade_decide``; both route registry tools through
+    the ToolRegistry). ``tool_specs``
     is the already-gated list of tools (the caller applies
     ``permission_allowed`` via ``ToolRegistry.get_available``).
     """
