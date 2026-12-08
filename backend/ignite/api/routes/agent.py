@@ -395,7 +395,7 @@ def agent_status(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
     positions = rt.store.agent_positions()
 
     # Daily PnL from ledger (realised + floating)
-    daily_pnl = rt.ledger.daily().total_usd
+    pnl = rt.ledger.daily()
 
     now = datetime.now(timezone.utc)
     next_cycle = rt.next_cycle_at()
@@ -412,8 +412,11 @@ def agent_status(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
         "decisions_today": decisions_today,
         "executed_today": executed_today,
         "positions_open": len(positions),
-        "daily_pnl": daily_pnl,
+        "daily_pnl": pnl.total_usd,
         "daily_loss_limit": config.daily_loss_limit_pct,
+        # The ledger's own numbers: what the gateway blocks on.
+        "daily_loss_limit_usd": pnl.loss_limit_usd,
+        "daily_loss_blocked": pnl.blocked,
         "session": session_state(now, config).as_dict(),
     }
 

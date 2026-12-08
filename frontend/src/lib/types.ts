@@ -447,6 +447,8 @@ export interface AgentStatus {
   positions_open: number;
   daily_pnl: number;
   daily_loss_limit: number;
+  daily_loss_limit_usd: number;
+  daily_loss_blocked: boolean;
 }
 
 export interface AgentRisk {
@@ -530,7 +532,6 @@ export interface AgentConfig {
   entry_start_ny: string;
   last_entry_ny: string;
   flat_by_ny: string;
-  max_concurrent_analyses: number;
   position_check_interval_sec: number;
   max_concurrent_positions: number;
   daily_loss_limit_pct: number;
@@ -538,7 +539,6 @@ export interface AgentConfig {
   min_reward_risk: number;
   max_trades_per_day: number;
   min_stop_spread_mult: number;
-  max_correlation: number;
 }
 
 export interface AgentChatRequest {

@@ -16,6 +16,8 @@ export default function AgentPanel() {
   const positions = status.data?.positions_open ?? 0;
   const dailyPnl = status.data?.daily_pnl;
   const dailyLossLimit = status.data?.daily_loss_limit ?? 0;
+  const lossLimitUsd = status.data?.daily_loss_limit_usd ?? 0;
+  const lossBlocked = status.data?.daily_loss_blocked ?? false;
   const pnlValue = dailyPnl ?? 0;
   const pnlDisplay = dailyPnl !== null && dailyPnl !== undefined ? dailyPnl.toFixed(2) : "—";
   const pnlTone = dailyPnl !== null && dailyPnl !== undefined ? (dailyPnl >= 0 ? "long" : "short") : "neutral";
@@ -81,12 +83,13 @@ export default function AgentPanel() {
             Daily loss limit
           </span>
           <span className="font-mono text-[10px] tabular-nums text-fog">
-            {(dailyLossLimit * 100).toFixed(0)}% equity
+            {lossBlocked
+              ? "reached · entries blocked"
+              : `${(dailyLossLimit * 100).toFixed(0)}% · $${lossLimitUsd.toFixed(2)}`}
           </span>
         </div>
-        <ProgressBar
-          pct={Math.min(100, Math.max(0, (pnlValue / (10000 * (dailyLossLimit || 1))) * 100))}
-        />
+        {/* Share of today's loss limit used; gains use none of it. */}
+        <ProgressBar pct={lossLimitUsd > 0 ? (-Math.min(0, pnlValue) / lossLimitUsd) * 100 : 0} />
       </div>
     </Panel>
   );

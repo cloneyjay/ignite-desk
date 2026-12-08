@@ -8,12 +8,10 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from backend.ignite.analysis.risk import RiskConfig
 from backend.ignite.api.deps import get_rt
 from backend.ignite.api.errors import ApiError
 from backend.ignite.forecasting.client import ForecastError
 from backend.ignite.services.broker import BrokerError
-from backend.ignite.services.readiness import ReadinessService
 from backend.ignite.services.runtime import Runtime
 
 router = APIRouter(prefix="/api", tags=["system"])
@@ -81,18 +79,6 @@ def health(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
     }
 
 
-@router.get("/health/readiness")
-def readiness(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
-    """Live readiness check - validates all subsystems for live trading."""
-    report = ReadinessService(rt).check()
-    return {
-        "ready": report.ready,
-        "summary": report.summary,
-        "timestamp": report.timestamp,
-        "checks": {name: {"ok": c.ok, "detail": c.detail} for name, c in report.checks.items()},
-    }
-
-
 @router.get("/settings")
 def get_settings(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
     config = rt.risk_config()
@@ -138,25 +124,6 @@ def update_settings(
         rt.set_kill_switch(body.kill_switch)
         rt.store.audit("api", "kill_switch", {"enabled": body.kill_switch})
     return get_settings(rt)
-
-
-@router.post("/auth/token")
-def auth_token(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
-    """Generate or return a session token for authenticated API access."""
-    import secrets
-    import time
-    
-    # Generate a new token
-    token = secrets.token_urlsafe(32)
-    expires_at = int(time.time() + 24 * 60 * 60)  # 24 hours
-    
-    # Store token in runtime (in production, use Redis or DB)
-    # For now, we just return it - the frontend stores it in sessionStorage
-    return {
-        "token": token,
-        "expires_at": expires_at,
-        "expires_in": 86400,
-    }
 
 
 class ModePromoteRequest(BaseModel):

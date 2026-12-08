@@ -22,7 +22,6 @@ def test_agent_config_defaults():
     assert cfg.trail_sl_atr == 1.5
     assert cfg.min_reward_risk == 1.0
     assert cfg.max_trades_per_day == 4
-    assert cfg.max_correlation == 0.7
     assert cfg.flat_by_ny == "16:30"
 
 
@@ -34,11 +33,9 @@ def test_agent_config_from_env(monkeypatch):
     monkeypatch.setenv("IGNITE_AGENT_TRAIL_SL_ATR", "2.0")
     monkeypatch.setenv("IGNITE_AGENT_MIN_REWARD_RISK", "1.5")
     monkeypatch.setenv("IGNITE_AGENT_MAX_TRADES_PER_DAY", "2")
-    monkeypatch.setenv("IGNITE_AGENT_MAX_CORRELATION", "0.8")
     monkeypatch.setenv("IGNITE_AGENT_FLAT_BY_NY", "15:55")
     monkeypatch.setenv("IGNITE_AGENT_TIMEFRAME", "M5")
     monkeypatch.setenv("IGNITE_AGENT_SYMBOLS", "XAUUSD,EURUSD")
-    monkeypatch.setenv("IGNITE_AGENT_MAX_CONCURRENT", "5")
     monkeypatch.setenv("IGNITE_AGENT_POSITION_CHECK_SEC", "30")
 
     cfg = AgentConfig.from_env()
@@ -49,11 +46,9 @@ def test_agent_config_from_env(monkeypatch):
     assert cfg.trail_sl_atr == 2.0
     assert cfg.min_reward_risk == 1.5
     assert cfg.max_trades_per_day == 2
-    assert cfg.max_correlation == 0.8
     assert cfg.flat_by_ny == "15:55"
     assert cfg.timeframe == "M5"
     assert cfg.symbols == ("XAUUSD", "EURUSD")
-    assert cfg.max_concurrent_analyses == 5
     assert cfg.position_check_interval_sec == 30
 
 
@@ -69,3 +64,7 @@ def test_agent_config_from_env_partial(monkeypatch):
     assert cfg.max_concurrent_positions == 10
     assert cfg.operating_mode == "prepare"
     assert cfg.execution_mode == "shadow"
+
+def test_risk_config_uses_the_one_reward_risk_floor():
+    """Drafts and the gateway apply the same minimum reward:risk."""
+    assert AgentConfig(min_reward_risk=2.5).to_risk_config().min_rr == 2.5

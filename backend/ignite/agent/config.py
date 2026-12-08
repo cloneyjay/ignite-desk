@@ -47,7 +47,6 @@ class AgentConfig:
     operating_mode: OperatingMode = "prepare"
     execution_mode: ExecutionMode = "shadow"
     autonomy_level: int = 0
-    policy_path: str = ""
     symbols: tuple[str, ...] = ()
     timeframe: str = "M15"
     cycle_interval_min: int = 30
@@ -57,7 +56,6 @@ class AgentConfig:
     entry_start_ny: str = "03:00"
     last_entry_ny: str = "15:00"
     flat_by_ny: str = "16:30"
-    max_concurrent_analyses: int = 3
     position_check_interval_sec: int = 60
     max_concurrent_positions: int = 10
     max_positions_per_symbol: int = 2
@@ -70,7 +68,6 @@ class AgentConfig:
     min_reward_risk: float = 1.0
     max_trades_per_day: int = 4
     min_stop_spread_mult: float = 3.0
-    max_correlation: float = 0.7
     max_consecutive_losses: int = 3
 
     @classmethod
@@ -81,14 +78,12 @@ class AgentConfig:
             operating_mode=os.getenv("IGNITE_AGENT_MODE", "prepare").strip().lower(),  # type: ignore[arg-type]
             execution_mode=os.getenv("IGNITE_EXECUTION_MODE", "shadow").strip().lower(),  # type: ignore[arg-type]
             autonomy_level=int(os.getenv("IGNITE_AUTONOMY_LEVEL", "0")),
-            policy_path=os.getenv("IGNITE_POLICY_PATH", ""),
             symbols=_parse_csv(os.getenv("IGNITE_AGENT_SYMBOLS")),
             timeframe=os.getenv("IGNITE_AGENT_TIMEFRAME", "M15"),
             cycle_interval_min=int(os.getenv("IGNITE_AGENT_CYCLE_INTERVAL_MIN", "30")),
             entry_start_ny=os.getenv("IGNITE_AGENT_ENTRY_START_NY", "03:00"),
             last_entry_ny=os.getenv("IGNITE_AGENT_LAST_ENTRY_NY", "15:00"),
             flat_by_ny=os.getenv("IGNITE_AGENT_FLAT_BY_NY", "16:30"),
-            max_concurrent_analyses=int(os.getenv("IGNITE_AGENT_MAX_CONCURRENT", "3")),
             position_check_interval_sec=int(os.getenv("IGNITE_AGENT_POSITION_CHECK_SEC", "60")),
             max_concurrent_positions=int(
                 os.getenv("IGNITE_AGENT_MAX_CONCURRENT_POSITIONS", "10")
@@ -104,7 +99,6 @@ class AgentConfig:
             min_reward_risk=float(os.getenv("IGNITE_AGENT_MIN_REWARD_RISK", "1.0")),
             max_trades_per_day=int(os.getenv("IGNITE_AGENT_MAX_TRADES_PER_DAY", "4")),
             min_stop_spread_mult=float(os.getenv("IGNITE_AGENT_MIN_STOP_SPREAD_MULT", "3.0")),
-            max_correlation=float(os.getenv("IGNITE_AGENT_MAX_CORRELATION", "0.7")),
             max_consecutive_losses=int(os.getenv("IGNITE_AGENT_MAX_CONSECUTIVE_LOSSES", "3")),
         )
 
@@ -112,6 +106,7 @@ class AgentConfig:
         return RiskConfig(
             risk_pct=self.risk_pct,
             max_risk_pct=self.max_risk_pct,
+            min_rr=self.min_reward_risk,
             max_drift_atr=max_drift_atr,
         )
 
@@ -141,14 +136,12 @@ class AgentConfigPatch(BaseModel):
     execution_mode: ExecutionMode | None = None
     # 0 read-only, 1 prepare, 2 execute (see ``permission_allowed``).
     autonomy_level: int | None = Field(default=None, ge=0, le=2)
-    policy_path: str | None = None
     symbols: list[str] | None = None
     timeframe: str | None = None
     cycle_interval_min: int | None = None
     entry_start_ny: str | None = Field(default=None, pattern=_HHMM)
     last_entry_ny: str | None = Field(default=None, pattern=_HHMM)
     flat_by_ny: str | None = Field(default=None, pattern=_HHMM)
-    max_concurrent_analyses: int | None = None
     position_check_interval_sec: int | None = None
     max_concurrent_positions: int | None = None
     max_positions_per_symbol: int | None = None
@@ -160,7 +153,6 @@ class AgentConfigPatch(BaseModel):
     min_reward_risk: float | None = Field(default=None, ge=0)
     max_trades_per_day: int | None = Field(default=None, ge=1)
     min_stop_spread_mult: float | None = Field(default=None, ge=0)
-    max_correlation: float | None = None
     max_consecutive_losses: int | None = None
 
 

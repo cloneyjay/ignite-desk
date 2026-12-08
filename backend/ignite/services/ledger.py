@@ -11,6 +11,25 @@ from dataclasses import dataclass
 from typing import Any
 
 
+def position_risk_usd(row: dict[str, Any]) -> float:
+    """USD lost if this position's stop is hit, measured from its entry.
+
+    A stop past the entry locks in profit and risks nothing. A position with no
+    stop (MT5 reports 0) risks its whole notional: the cap fails closed.
+    """
+    entry = float(row.get("price_open") or 0.0)
+    lots = float(row.get("lots") or row.get("volume") or 0.0)
+    contract = float(row.get("contract_size") or 0.0)
+    if not entry or not contract:
+        return 0.0
+    sl = float(row.get("sl") or 0.0)
+    if not sl:
+        return entry * lots * contract
+    side = str(row.get("side") or row.get("type") or "").lower()
+    loss = entry - sl if side in ("buy", "long") else sl - entry
+    return max(0.0, loss) * lots * contract
+
+
 @dataclass(frozen=True)
 class DailyPnl:
     realised_usd: float
@@ -70,16 +89,7 @@ class Ledger:
 
     def open_risk_usd(self, positions: list[dict[str, Any]] | None = None) -> float:
         rows = positions if positions is not None else self._rt.positions()
-        total = 0.0
-        for row in rows:
-            sl = row.get("sl")
-            entry = row.get("price_open")
-            lots = row.get("lots") or row.get("volume") or 0.0
-            contract = row.get("contract_size") or 0.0
-            if sl is None or entry is None or not contract:
-                continue
-            total += abs(float(entry) - float(sl)) * float(lots) * float(contract)
-        return round(total, 2)
+        return round(sum(position_risk_usd(row) for row in rows), 2)
 
     def _event(self, kind: str, payload: dict[str, Any]) -> None:
         store = getattr(self._rt, "store", None)
