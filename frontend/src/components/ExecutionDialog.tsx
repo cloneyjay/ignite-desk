@@ -248,7 +248,7 @@ export default function ExecutionDialog({
                     I understand this sends a live demo market order for{" "}
                     <b className="font-mono text-paper">
                       {draft.side.toUpperCase()} {draft.lots}{" "}
-                      {detail.data?.analysis?.symbol ?? "XAUUSD"}
+                      {detail.data?.analysis?.symbol ?? "—"}
                     </b>{" "}
                     with SL {price(draft.sl)} and TP {price(draft.tp)}.
                   </span>

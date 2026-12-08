@@ -77,7 +77,7 @@ box(345, 580, 400, 140, ["Decision · strict JSON schema", "LONG · SHORT · NO_
 group(815, 140, 470, 690, "Tool layer")
 box(850, 180, 420, 100, ["permission_allowed (fail-closed)", "read · prepare · execute", "mode · kill switch · autonomy 0–2"], "guard")
 box(850, 305, 420, 165, ["Read tools", "account · positions · quote · bars", "spec · market_structure", "news_calendar · news_headlines", "forecast_run · analysis_run (Kronos)"])
-box(850, 490, 420, 85, ["Prepare tools", "draft_create · risk_evaluate", "memory · strategy"])
+box(850, 490, 420, 85, ["Prepare tools", "draft_create · risk_evaluate", "memory"])
 box(850, 595, 420, 95, ["Execute tools", "modify · close", "place: chat only, never inside the cycle"])
 box(850, 705, 420, 60, ["plan_replay (odds) · setup_check (closed bars)"])
 box(850, 775, 420, 45, ["next: pending orders · MCP capability import"], "planned")
@@ -89,10 +89,11 @@ box(1335, 260, 500, 85, ["execute_draft (UI token via API)", "execute_draft_auto
 box(1335, 365, 500, 240, [
     "gateway.validate — guards",
     "session window · trades per day · kill switch",
-    "mode + shadow (agent only) · spread",
+    "mode + shadow (agent only)",
     "news blackout · daily loss · position caps",
     "risk % per trade · portfolio risk · min R:R",
-    "stop ≥ 3× spread · lot step · SL/TP sides · margin",
+    "spread ≤ 0.15 ATR · stop ≥ 3× spread · lot step",
+    "SL/TP sides · margin",
 ], "guard")
 box(1335, 625, 500, 95, ["gateway.place", "send · bind ticket · verify SL/TP", "repair once, else flatten"], "guard")
 box(1335, 740, 500, 100, ["gateway.modify / close", "a stop never widens", "closes always allowed"], "guard")

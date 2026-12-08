@@ -117,12 +117,15 @@ class AgentExecutionGateway:
 
         try:
             bid, ask = rt.quote(req.symbol)
-            spread_points = abs(ask - bid) / spec.point if spec.point else 0.0
         except BrokerError as exc:
             return self._reject(req, "MARKET_CLOSED", str(exc))
-        if spread_points > config.to_risk_config().max_spread_points:
+        # Spread against the draft's ATR; an order without a draft still meets
+        # the stop >= min_stop_spread_mult x spread rule below.
+        atr = self._draft_atr(req)
+        cap = config.to_risk_config().max_spread_atr
+        if atr is not None and abs(ask - bid) > cap * atr:
             return self._reject(
-                req, "SPREAD", f"spread {spread_points:.0f} points above ceiling"
+                req, "SPREAD", f"spread {abs(ask - bid) / atr:.2f} ATR above ceiling {cap:.2f}"
             )
 
         try:
@@ -386,6 +389,14 @@ class AgentExecutionGateway:
             payload={"ticket": str(ticket), "reason": reason},
         )
         return OrderResult(True, "OK", "close sent", position_ticket=str(ticket))
+
+    def _draft_atr(self, req: OrderRequest) -> float | None:
+        if not req.draft_id:
+            return None
+        draft = self._rt.store.get_draft(req.draft_id)
+        analysis = self._rt.store.get_analysis(draft["analysis_id"]) if draft else None
+        atr = float((analysis or {}).get("atr") or 0.0)
+        return atr if atr > 0 else None
 
     def modify(
         self, ticket: str, sl: float | None, tp: float | None

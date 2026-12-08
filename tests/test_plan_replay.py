@@ -46,7 +46,7 @@ def _entry_utc(bars: pd.DataFrame, ny_hour: int = 10) -> datetime:
 
 def _run(bars, plan, **kw):
     return replay_plan(
-        bars, plan, entry_utc=kw.pop("entry_utc", _entry_utc(bars)), ny_offset=NY_WINTER,
+        bars, plan, entry_utc=kw.pop("entry_utc", _entry_utc(bars)),
         entry_start=START, flat_by=FLAT, replays=kw.pop("replays", 2000), **kw,
     )
 
@@ -143,3 +143,30 @@ def test_tool_replays_the_draft_and_stores_the_result(rt, monkeypatch):
     assert out["draft_id"] == draft_id and out["side"] == "long"
     stored = json.loads(rt.store.get_draft(draft_id)["replay_json"])
     assert stored["target_first"] == out["target_first"]
+
+
+def test_sessions_across_a_daylight_saving_change_all_count():
+    """UTC bars on both sides of 1 Nov 2026 (EDT -> EST) map to the same NY session."""
+    from zoneinfo import ZoneInfo
+
+    ny_tz = ZoneInfo("America/New_York")
+    rng = np.random.default_rng(3)
+    rows, price, day, made = [], 4000.0, datetime(2026, 10, 12), 0
+    while made < 30:
+        if day.weekday() < 5:
+            for slot in range(288):
+                if 204 <= slot < 216:  # gold's 17:00-18:00 New York daily break
+                    continue
+                local = (day + timedelta(minutes=5 * slot)).replace(tzinfo=ny_tz)
+                move = rng.normal(0, 0.6)
+                rows.append({"time": local.astimezone(timezone.utc).replace(tzinfo=None),
+                             "open": price, "high": max(price, price + move) + 0.2,
+                             "low": min(price, price + move) - 0.2, "close": price + move})
+                price += move
+            made += 1
+        day += timedelta(days=1)
+    bars = pd.DataFrame(rows)
+    entry = datetime(2026, 11, 23, 15, 0, tzinfo=timezone.utc)  # 10:00 New York (EST)
+    out = replay_plan(bars, Plan("long", 4000.0, 3995.0, 4010.0), entry_utc=entry,
+                      entry_start=START, flat_by=FLAT, replays=500)
+    assert out["sessions_in_pool"] == 30

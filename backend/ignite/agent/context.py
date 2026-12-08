@@ -123,7 +123,7 @@ def build_analysis_context(rt: Any, analysis_id: str) -> ContextPack:
             "sl_atr": rt.risk_config().sl_atr,
             "tp_atr": rt.risk_config().tp_atr,
             "min_rr": rt.risk_config().min_rr,
-            "max_spread_points": rt.risk_config().max_spread_points,
+            "max_spread_atr": rt.risk_config().max_spread_atr,
             "draft_ttl_s": rt.settings.draft_ttl_s,
             "blackout_pre_min": rt.settings.news_pre_minutes,
             "blackout_post_min": rt.settings.news_post_minutes,

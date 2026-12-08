@@ -101,7 +101,7 @@ def get_settings(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
         "risk_pct": config.risk_pct,
         "max_risk_pct": config.max_risk_pct,
         "max_drift_atr": config.max_drift_atr,
-        "max_spread_points": config.max_spread_points,
+        "max_spread_atr": config.max_spread_atr,
         "sl_atr": config.sl_atr,
         "tp_atr": config.tp_atr,
         "draft_ttl_s": rt.settings.draft_ttl_s,

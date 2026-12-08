@@ -25,7 +25,7 @@ from backend.ignite.agent.decision import (
 from backend.ignite.agent.evaluation import compact_feedback
 from backend.ignite.agent.llm_harness import HarnessResult, LLMHarness
 from backend.ignite.services.runtime import Runtime
-from backend.ignite.services.session_clock import session_state
+from backend.ignite.services.session_clock import session_line
 
 
 SYSTEM_PROMPT = """You are the trader. You make every trading decision for this desk; \
@@ -337,15 +337,7 @@ class Orchestrator:
         return system_prompt, user_message
 
     def _session_line(self) -> str:
-        config = self.rt.config()
-        state = session_state(self.rt.now_utc(), config)
-        return (
-            f"session: {state.reason}; New York {state.ny_time}; "
-            f"minutes to last entry {state.minutes_to_last_entry}, "
-            f"to flat-by {state.minutes_to_flat}; "
-            f"min reward:risk {config.min_reward_risk:g}, "
-            f"max {config.max_trades_per_day} entries per day"
-        )
+        return session_line(self.rt.now_utc(), self.rt.config())
 
     def _recent_journal(self, symbol: str, timeframe: str, limit: int = 8) -> str:
         """Compact memory of the agent's own recent decisions on this symbol."""

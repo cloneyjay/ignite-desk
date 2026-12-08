@@ -2,7 +2,7 @@
 
 The LLM (NVIDIA NIM) is the only decision maker. It receives the user's
 message with the complete tool set (market data, Kronos forecast, risk
-guards, MT5 execution, strategy management, desk memory) as OpenAI functions
+guards, MT5 execution, desk memory) as OpenAI functions
 and decides which tools to call, in what order, and how to synthesize the
 results into plain English.
 
@@ -31,6 +31,7 @@ from backend.ignite.agent.tools import (
 )
 from backend.ignite.llm.client import LLMError, LLMUnavailable, ToolCall
 from backend.ignite.services.runtime import Runtime
+from backend.ignite.services.session_clock import session_line
 
 UNREACHABLE_NARRATIVE = (
     "I can't reach the language model right now, so I can't analyse the market "
@@ -39,7 +40,7 @@ UNREACHABLE_NARRATIVE = (
 )
 
 # Custom (non-registry) tools the chat agent offers the model.
-_CUSTOM_TOOL_NAMES = {"analyst_assess", "execution_desk_execute", "web_search"}
+_CUSTOM_TOOL_NAMES = {"analyst_assess", "execution_desk_execute"}
 
 
 @dataclass(frozen=True)
@@ -53,56 +54,18 @@ class ChatResponse:
     model: str | None = None
 
 
-SYSTEM_PROMPT = """You are Aegus, an AI day-trading desk companion for XAUUSD.
+SYSTEM_PROMPT = """You are Aegus, the trader on this desk. The operator talks to you here; the same harness runs your scheduled trading cycle.
 
-You are the PRIMARY decision maker. You receive live market data, Kronos
-forecasts, and MT5 execution tools as function calls. You decide which tools
-to call, in what order, and how to synthesize the results into plain English.
+Rules:
+1. Numbers come from tools. Call tools for prices, positions, account, news and forecasts; never invent or recall them.
+2. Use the exact broker symbol names from the desk state below (e.g. XAUUSDm, not XAUUSD). MT5 symbol names are case-sensitive. To see every open position, call account_positions without a symbol.
+3. Day trading only: nothing is held past flat-by, and entries happen only while the session line says entries are open.
+4. Kronos (forecast_run / analysis_run) gives probabilities, not a verdict. plan_replay gives the odds of a draft's target vs stop by flat-by; setup_check reads opening-range and level setups on closed bars.
+5. You only get the tools the current mode and autonomy allow. If one is missing, say what would have to change. Never claim an order was sent without a tool result saying so.
+6. Guards (risk, session, spread, kill switch) are outside your control. Report a refusal plainly; never try to work around it. Never promise profit.
+7. Stay on trading: market, risk, positions, account, the desk's own decisions.
 
-READ TOOLS (always available):
-- market.quote: Live bid/ask/spread for a symbol
-- market.bars: OHLCV candles for symbol/timeframe
-- market.structure: Trend, EMAs, VWAP, ATR, swing highs/lows
-- market.spec: Symbol contract specifications
-- account.snapshot: Account equity, balance, margin
-- account.positions: Open positions with P&L
-- position.list / position.history: Managed positions and closed trades
-- news.calendar: Economic calendar events (high impact windows)
-- news.headlines: Recent terminal news
-- web.search: Web search for current news and context (optional; if it is not
-  configured the tool says so - do not present its absence as a finding)
-
-PREPARE TOOLS (analysis and drafting):
-- forecast.run: KRONOS forecast - probabilistic price direction (p_up, edge_atr, dispersion)
-- analysis.run: Full deterministic analysis → draft order with entry/SL/TP
-- risk.evaluate: Validate order against risk guards
-- draft.create / draft.evaluate: Create and inspect time-limited order drafts
-
-EXECUTE TOOLS (only when Autonomous mode is enabled AND kill switch is off):
-- execution.place_order: Send market order with SL/TP
-- execution.modify_position: Modify stop loss / take profit
-- execution.close_position: Close a position
-
-STRATEGY AND MEMORY TOOLS:
-- strategy.create / strategy.compile / strategy.backtest / strategy.list / strategy.get
-- scratchpad.* / episodic.* / semantic.* / procedural.*: desk memory
-
-INSTRUCTIONS:
-1. ALWAYS use tools to get live data before answering market questions. Never invent prices.
-2. Use Kronos (forecast.run) for directional probability - do not guess direction yourself.
-3. For trade requests: analyse first (market data + Kronos + analysis), validate risk (risk.evaluate), then execute only if all guards pass.
-4. Explain your reasoning in plain English: what you checked, what it means, what could invalidate it.
-5. If uncertain, ask clarifying questions rather than guessing.
-6. Never bypass safety guards. If a tool returns an error, say so plainly.
-7. Never promise profit or hide a blocked trade.
-8. The user must explicitly confirm before any order is sent (Autonomous mode must be on for automatic execution).
-9. Stay on the desk: trading, market analysis, risk, positions, strategy, and account state.
-10. The tool list you receive is already filtered by the desk's autonomy level. If an execution tool is missing, say that execution is disabled and name what has to change (autonomous mode, autonomy level, kill switch). Never claim an order was sent without a tool result.
-
-TOOL USAGE FORMAT:
-When you need information, call the relevant tool. When you have all the information,
-synthesize it into a clear, trader-to-trader response. Do not chain unnecessary tool calls.
-"""
+Answer trader-to-trader in short markdown: what you checked, what it means, what would change your mind."""
 
 
 class UnifiedChatAgent:
@@ -132,7 +95,7 @@ class UnifiedChatAgent:
         try:
             result: HarnessResult = LLMHarness(
                 self.rt,
-                system_prompt=SYSTEM_PROMPT,
+                system_prompt=f"{SYSTEM_PROMPT}\n\n{self._desk_state()}",
                 tool_specs=tool_specs,
                 execute=execute,
             ).run(messages)
@@ -161,10 +124,23 @@ class UnifiedChatAgent:
             model=result.model,
         )
 
+    def _desk_state(self) -> str:
+        """What the operator's desk looks like right now, read fresh each turn."""
+        config = self.rt.config()
+        symbols = list(config.symbols) or [s["symbol"] for s in self.rt.store.list_symbols()]
+        return (
+            "Desk state:\n"
+            f"- symbols (exact broker names): {', '.join(symbols) or 'none on the watchlist'}\n"
+            f"- operating mode {config.operating_mode}, execution mode {config.execution_mode}, "
+            f"autonomy level {config.autonomy_level}, "
+            f"kill switch {'ON' if self.rt.kill_switch() else 'off'}\n"
+            f"- {session_line(self.rt.now_utc(), config)}"
+        )
+
     # ------------------------------------------------------------------- tools
 
     def _get_tools(self) -> list[ToolSpec]:
-        """All available tools: MCP registry + Analyst + ExecutionDesk + web.search.
+        """All available tools: MCP registry + Analyst + ExecutionDesk.
 
         ``analyst.assess`` is always offered: it only reads the market and
         produces an inert draft, and execution stays guarded downstream.
@@ -244,45 +220,6 @@ class UnifiedChatAgent:
                     handler=self._handle_execution_desk_execute,
                 )
             )
-
-        tools.append(
-            ToolSpec(
-                name="web_search",
-                permission="read",
-                description="Search the web for current market news, economic events, and price context",
-                input_schema={
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string"},
-                    },
-                    "required": ["query"],
-                    "additionalProperties": False,
-                },
-                output_schema={
-                    "type": "object",
-                    "properties": {
-                        "results": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "title": {"type": "string"},
-                                    "url": {"type": "string"},
-                                    "snippet": {"type": "string"},
-                                },
-                                "required": ["title", "url", "snippet"],
-                                "additionalProperties": False,
-                            },
-                        },
-                        "message": {"type": "string"},
-                    },
-                    "required": ["results"],
-                    "additionalProperties": False,
-                },
-                timeout_s=15.0,
-                handler=self._handle_web_search,
-            )
-        )
 
         self._session_tools = {spec.name: spec for spec in tools}
         return tools
@@ -393,65 +330,6 @@ class UnifiedChatAgent:
             "detail": result.detail,
             "blocked": result.blocked,
             "block_reason": result.block_reason,
-        }
-
-    def _handle_web_search(
-        self, rt: Runtime, args: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Search the web for current market context."""
-        query = args["query"]
-        search_url = getattr(rt.settings, "search_api_url", None) or ""
-        search_key = getattr(rt.settings, "search_api_key", None) or ""
-
-        if search_url and search_key:
-            try:
-                import httpx
-
-                with httpx.Client(timeout=10.0) as client:
-                    resp = client.get(
-                        search_url,
-                        params={"q": query, "key": search_key},
-                        headers={"Accept": "application/json"},
-                    )
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        results = []
-                        for item in data.get("items", data.get("results", []))[:5]:
-                            results.append({
-                                "title": item.get("title", ""),
-                                "url": item.get("link", item.get("url", "")),
-                                "snippet": item.get("snippet", item.get("description", "")),
-                            })
-                        return {"results": results}
-            except Exception:  # noqa: BLE001
-                pass
-
-        try:
-            import httpx
-
-            with httpx.Client(timeout=10.0, headers={"User-Agent": "Mozilla/5.0"}) as client:
-                resp = client.get(
-                    "https://api.duckduckgo.com/",
-                    params={"q": query, "format": "json", "no_html": "1", "no_redirect": "1"},
-                )
-                if resp.status_code == 200:
-                    data = resp.json()
-                    results = []
-                    for topic in data.get("RelatedTopics", [])[:5]:
-                        if isinstance(topic, dict) and topic.get("Text"):
-                            results.append({
-                                "title": topic.get("Text", "")[:120],
-                                "url": topic.get("FirstURL", ""),
-                                "snippet": topic.get("Text", ""),
-                            })
-                    if results:
-                        return {"results": results}
-        except Exception:  # noqa: BLE001
-            pass
-
-        return {
-            "results": [],
-            "message": "Web search is not configured. Set SEARCH_API_URL and SEARCH_API_KEY to enable live web results.",
         }
 
     def _build_messages(

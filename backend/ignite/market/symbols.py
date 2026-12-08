@@ -88,6 +88,30 @@ def calc_profit(
     return float(payload["profit"])
 
 
+def resolve_symbol(mcp: MCPClient, name: str) -> str:
+    """The broker's exact name for ``name``: MT5 symbol lookups are case-sensitive
+    and brokers add suffixes (Exness: XAUUSDm). Exact match first, then
+    case-insensitive, then one unique short suffix; anything else is an error."""
+    wanted = name.strip()
+    rows = mcp.call_tool("get_marketwatch_symbols", {"symbol": wanted}).get("symbols") or []
+    if rows:
+        return str(rows[0]["symbol"])
+    catalog = mcp.call_tool(
+        "get_marketwatch_symbols", {"include_hidden": True, "limit": 10_000}
+    ).get("symbols") or []
+    names = [str(row["symbol"]) for row in catalog if row.get("symbol")]
+    key = wanted.upper()
+    same = [n for n in names if n.upper() == key]
+    if len(same) == 1:
+        return same[0]
+    suffixed = [n for n in names if n.upper().startswith(key) and 0 < len(n) - len(key) <= 3]
+    if len(suffixed) == 1:
+        return suffixed[0]
+    if suffixed:
+        raise SymbolError(f"{wanted} is ambiguous at this broker: {', '.join(sorted(suffixed))}")
+    raise SymbolError(f"{wanted} is not offered by this broker")
+
+
 def add_to_watchlist(mcp: MCPClient, symbol: str) -> SymbolSpec:
     try:
         mcp.call_tool("add_marketwatch_symbol", {"symbol": symbol, "show": True})

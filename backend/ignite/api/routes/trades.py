@@ -63,7 +63,7 @@ def trades(
     rt: Runtime = Depends(get_rt),
 ) -> dict[str, Any]:
     start, end = _window(from_, to)
-    rows = _trades(rt, start, end, symbol.upper() if symbol else None)
+    rows = _trades(rt, start, end, symbol)
     if side:
         rows = [row for row in rows if row["side"] == side.lower()]
     if result == "win":

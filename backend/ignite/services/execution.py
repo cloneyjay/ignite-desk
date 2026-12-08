@@ -74,6 +74,7 @@ def evaluate_draft(rt: Runtime, draft: dict[str, Any]) -> dict[str, Any]:
     drift_atr = (
         abs(live_reference - float(draft["reference_price"])) / atr if atr > 0 else 0.0
     )
+    live_spread_atr = (ask - bid) / atr if atr > 0 else float("inf")
     live_spread = (ask - bid) / spec.point if spec.point > 0 else 0.0
     config = rt.risk_config()
 
@@ -93,8 +94,8 @@ def evaluate_draft(rt: Runtime, draft: dict[str, Any]) -> dict[str, Any]:
     )
     add(
         "spread",
-        live_spread <= config.max_spread_points,
-        f"spread {live_spread:.0f} points (max {config.max_spread_points:.0f})",
+        live_spread_atr <= config.max_spread_atr,
+        f"spread {live_spread_atr:.2f} ATR (max {config.max_spread_atr:.2f})",
     )
 
     open_positions: list[dict[str, Any]] = []

@@ -9,7 +9,7 @@ reviewed_by: user48
 priority: 88
 tags: [fundamentals, yields, dollar, regime]
 facts: []
-applies_to: [analysis_narrative, news_bias, daily_brief]
+applies_to: [analysis_narrative]
 max_words: 180
 ---
 

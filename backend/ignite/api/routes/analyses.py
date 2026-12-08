@@ -41,7 +41,7 @@ def create_analysis(
         )
     job = start_analysis(
         rt,
-        body.symbol.strip().upper(),
+        body.symbol.strip(),  # broker symbols are case-sensitive (XAUUSDm)
         timeframe,
         horizon=body.horizon,
         samples=body.samples,
@@ -67,10 +67,10 @@ def latest_analysis(
     tf: str = Query("M15"),
     rt: Runtime = Depends(get_rt),
 ) -> dict[str, Any]:
-    row = rt.store.latest_analysis(symbol.upper(), tf.upper())
+    row = rt.store.latest_analysis(symbol, tf.upper())
     if row is None:
         raise ApiError(
-            404, "no_analysis", f"no analysis stored for {symbol.upper()} {tf.upper()}"
+            404, "no_analysis", f"no analysis stored for {symbol} {tf.upper()}"
         )
     return analysis_payload(rt, row)
 

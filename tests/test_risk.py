@@ -38,9 +38,20 @@ def test_size_below_minimum_is_blocked_not_rounded_up():
 
 
 def test_wide_spread_blocks():
-    draft = plan("long", 4000.0, atr=10.0, equity=3000.0, spec=XAU, spread_points=50)
+    # $2.00 spread on a $10 ATR is 0.20 ATR, above the 0.15 cap.
+    draft = plan("long", 4000.0, atr=10.0, equity=3000.0, spec=XAU, spread_points=200)
     assert draft.blocked
     assert "spread" in draft.block_reason
+
+
+def test_spread_cap_ignores_quote_digits():
+    """A $0.20 spread passes on 2-digit XAUUSD (20 pts) and 3-digit XAUUSDm (200 pts)."""
+    from dataclasses import replace
+
+    xau_m = replace(XAU, symbol="XAUUSDm", digits=3, point=0.001)
+    two = plan("long", 4000.0, atr=10.0, equity=3000.0, spec=XAU, spread_points=20)
+    three = plan("long", 4000.0, atr=10.0, equity=3000.0, spec=xau_m, spread_points=200)
+    assert not two.blocked and not three.blocked
 
 
 def test_risk_above_cap_is_refused():

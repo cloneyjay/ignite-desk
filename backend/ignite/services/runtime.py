@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
@@ -21,14 +21,19 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
 from backend.ignite.agent.config import AgentConfig
-from backend.ignite.analysis.features import Features
 from backend.ignite.analysis.risk import RiskConfig, SymbolSpec
 from backend.ignite.config import Settings
 from backend.ignite.forecasting.client import ForecastClient
 from backend.ignite.knowledge.loader import sync_cards
 from backend.ignite.llm.client import LLMClient
 from backend.ignite.market import bars as bar_mod
-from backend.ignite.market.symbols import get_spec, quote, spread_points
+from backend.ignite.market.symbols import (
+    add_to_watchlist,
+    get_spec,
+    quote,
+    resolve_symbol,
+    spread_points,
+)
 from backend.ignite.market.time import Clock
 from backend.ignite.mcp.client import MCPClient, MCPError
 from backend.ignite.services.broker import BrokerError
@@ -150,6 +155,17 @@ class Runtime:
 
     def config(self) -> AgentConfig:
         return self.config_service.get()
+
+    def next_cycle_at(self) -> datetime | None:
+        """When the scheduler will really run the next cycle (None if it will not)."""
+        if not self.config().enabled or not self.scheduler.running:
+            return None
+        runs = [
+            job.next_run_time
+            for job in (self.scheduler.get_job("session_open"), self.scheduler.get_job("interval"))
+            if job is not None and job.next_run_time is not None
+        ]
+        return min(runs) if runs else None
 
     def start(self) -> None:
         """Start the trading scheduler (cycle + supervision + expiry)."""
@@ -496,7 +512,8 @@ class Runtime:
             return
         try:
             self._ensure_mcp()
-            spec = get_spec(self.mcp, "XAUUSD")
+            # Gold under this broker's exact name (XAUUSD, XAUUSDm, ...).
+            spec = add_to_watchlist(self.mcp, resolve_symbol(self.mcp, "XAUUSD"))
             self.store.add_symbol(spec.__dict__)
         except Exception:  # noqa: BLE001 - health reports the real problem
             pass

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { useSymbols } from "../hooks/useApi";
 import { Panel, Badge } from "./ui";
 import { dateTime } from "../lib/format";
 
@@ -24,9 +25,12 @@ function MetricTile({
 }
 
 export default function EvaluationPanel() {
+  // The first watchlist symbol, under the broker's exact name (e.g. XAUUSDm).
+  const symbol = useSymbols().data?.symbols[0]?.symbol;
   const { data: baseline } = useQuery({
-    queryKey: ["agentBaselineReport", "XAUUSD", 30],
-    queryFn: () => api.agentBaselineReport("XAUUSD", 30),
+    queryKey: ["agentBaselineReport", symbol, 30],
+    queryFn: () => api.agentBaselineReport(symbol!, 30),
+    enabled: Boolean(symbol),
     staleTime: 5 * 60 * 1000,
   });
 

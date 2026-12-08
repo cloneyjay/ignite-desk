@@ -12,7 +12,7 @@ from backend.ignite.api.deps import get_rt
 from backend.ignite.api.errors import ApiError
 from backend.ignite.api.serializers import bar_payload, iso
 from backend.ignite.market.bars import TIMEFRAME_MINUTES, fetch_bars
-from backend.ignite.market.symbols import add_to_watchlist, remove_from_watchlist
+from backend.ignite.market.symbols import add_to_watchlist, remove_from_watchlist, resolve_symbol
 from backend.ignite.services.broker import BrokerError
 from backend.ignite.services.runtime import Runtime
 
@@ -57,10 +57,11 @@ class SymbolAdd(BaseModel):
 
 @router.post("/symbols", status_code=201)
 def add_symbol(body: SymbolAdd, rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
-    symbol = body.symbol.strip().upper()
+    symbol = body.symbol.strip()  # broker symbols are case-sensitive (XAUUSDm)
     if not symbol:
         raise ApiError(400, "bad_symbol", "symbol is required")
     try:
+        symbol = resolve_symbol(rt.mcp, symbol)
         spec = add_to_watchlist(rt.mcp, symbol)
     except Exception as exc:  # noqa: BLE001
         raise ApiError(
@@ -75,7 +76,6 @@ def add_symbol(body: SymbolAdd, rt: Runtime = Depends(get_rt)) -> dict[str, Any]
 
 @router.delete("/symbols/{symbol}", status_code=200)
 def delete_symbol(symbol: str, rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
-    symbol = symbol.upper()
     try:
         remove_from_watchlist(rt.mcp, symbol)
     except Exception as exc:  # noqa: BLE001 - DB cleanup still proceeds
@@ -95,11 +95,11 @@ def bars(
     if tf not in TIMEFRAME_MINUTES:
         raise ApiError(400, "bad_timeframe", f"unsupported timeframe {tf!r}")
     try:
-        frame = fetch_bars(rt.mcp, rt.clock(), symbol.upper(), tf, count)
+        frame = fetch_bars(rt.mcp, rt.clock(), symbol, tf, count)
     except Exception as exc:  # noqa: BLE001 - a data problem is a 502, not a crash
         raise ApiError(502, "bars_unavailable", str(exc)) from exc
     return {
-        "symbol": symbol.upper(),
+        "symbol": symbol,
         "timeframe": tf,
         "count": len(frame),
         "last_bar_time": iso(frame["time"].iloc[-1]),

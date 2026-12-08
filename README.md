@@ -140,7 +140,7 @@ The backend re-validates everything at execute time: state, expiry, kill switch,
 price drift, spread, open position on the symbol, margin, economic blackout,
 `trade_check_market_order`, then the gateway guards (session window, trades per day,
 daily loss, position caps, per-trade and portfolio risk caps, lot step, SL/TP sides,
-stop at least 3x the spread, minimum reward:risk) before the one send
+stop at least 3x the spread, spread at most 0.15 ATR, minimum reward:risk) before the one send
 path, `gateway.place`, which also verifies the fill carries its SL/TP. The LLM
 has no path to this endpoint; autonomous entries use the same send path.
 

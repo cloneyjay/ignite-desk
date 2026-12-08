@@ -16,10 +16,8 @@ For gold day trading:
 - History: the same entry time and the same stop/target distances (as a
   fraction of price) applied to every past session's real bars.
 
-Bar times are UTC converted with the broker's current server offset. Time of
-day is taken as ``utc + ny_offset`` with the *current* New York offset, which
-is exact when the broker's server clock follows New York daylight saving
-(the common UTC+2/UTC+3 setup) and off by one hour for older bars otherwise.
+Bar times arrive in UTC; each bar is converted to New York time with the real
+time zone, so sessions on both sides of a daylight-saving change line up.
 
 This is a simulation from recent history, not a prediction.
 """
@@ -27,10 +25,12 @@ This is a simulation from recent history, not a prediction.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 
 import numpy as np
 import pandas as pd
+
+from backend.ignite.services.session_clock import NEW_YORK
 
 BAR_MINUTES = 5
 MIN_SESSIONS = 20
@@ -60,12 +60,14 @@ def _minutes(value: time) -> int:
     return value.hour * 60 + value.minute
 
 
-def _sessions(bars: pd.DataFrame, ny_offset: timedelta, start: time, flat: time):
+def _sessions(bars: pd.DataFrame, start: time, flat: time):
     """Complete weekday sessions as ratio arrays [S, K, 4] and closes [S, K+1]."""
     first = _minutes(start) // BAR_MINUTES
     last = _minutes(flat) // BAR_MINUTES  # exclusive: the bar ending at flat-by is last - 1
     slots = last - first
-    ny = pd.to_datetime(bars["time"]) + ny_offset
+    utc = pd.to_datetime(bars["time"])
+    utc = utc.dt.tz_localize("UTC") if utc.dt.tz is None else utc.dt.tz_convert("UTC")
+    ny = utc.dt.tz_convert(NEW_YORK).dt.tz_localize(None)
     frame = pd.DataFrame(
         {
             "date": ny.dt.date,
@@ -143,7 +145,6 @@ def replay_plan(
     plan: Plan,
     *,
     entry_utc: datetime,
-    ny_offset: timedelta,
     entry_start: time,
     flat_by: time,
     replays: int = 10_000,
@@ -159,12 +160,12 @@ def replay_plan(
     if plan.side == "short" and not (plan.tp < plan.entry < plan.sl):
         raise ReplayError("a short needs target < entry < stop")
 
-    ratios, real_closes, dates, first = _sessions(bars, ny_offset, entry_start, flat_by)
+    ratios, real_closes, dates, first = _sessions(bars, entry_start, flat_by)
     sessions, slots = ratios.shape[0], ratios.shape[1]
     if sessions < MIN_SESSIONS:
         raise ReplayError(f"only {sessions} complete past sessions, need {MIN_SESSIONS}")
 
-    entry_ny = entry_utc.replace(tzinfo=None) + ny_offset
+    entry_ny = entry_utc.astimezone(NEW_YORK).replace(tzinfo=None)
     k0 = -(-(_minutes(entry_ny.time()) - _minutes(entry_start)) // BAR_MINUTES)  # ceil
     if k0 < 0 or k0 >= slots:
         raise ReplayError("the entry time is outside the session window")

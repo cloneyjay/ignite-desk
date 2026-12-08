@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pandas as pd
 
-from backend.ignite.agent.skills.daily_brief import template_narrative
 from backend.ignite.analysis.signal import Signal, validate_against_desk
 from backend.ignite.market.structure import compute_structure
 
@@ -53,21 +52,3 @@ def test_forecast_validation_blocks_conflicting_live_context():
     assert validated.side == "none"
     assert any("trend is down" in reason for reason in validated.reasons)
     assert any("below the last close" in reason for reason in validated.reasons)
-
-
-def test_daily_brief_template_is_plain_english():
-    class Pack:
-        payload = {
-            "timeframes": [
-                {"timeframe": "M15", "signal": "short", "p_up": 0.35, "edge_atr": -0.4},
-            ],
-            "calendar": [],
-        }
-
-    text = template_narrative(Pack())
-
-    assert "Here is the desk picture" in text
-    assert "leaning lower" in text
-    assert "p_up" not in text
-    assert "edge" not in text
-    assert "ATR" not in text

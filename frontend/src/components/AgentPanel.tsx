@@ -1,5 +1,5 @@
 import { useAgentStatus, useAgentToggle } from "../hooks/useAgent";
-import { useHealth } from "../hooks/useApi";
+import { useAccount, useHealth } from "../hooks/useApi";
 import { Badge, Button, Panel, ProgressBar } from "./ui";
 
 export default function AgentPanel() {
@@ -20,10 +20,14 @@ export default function AgentPanel() {
   const pnlDisplay = dailyPnl !== null && dailyPnl !== undefined ? dailyPnl.toFixed(2) : "—";
   const pnlTone = dailyPnl !== null && dailyPnl !== undefined ? (dailyPnl >= 0 ? "long" : "short") : "neutral";
 
+  const account = useAccount();
   const isConnected = health.data?.terminal?.connected ?? false;
-  const serverName = health.data?.terminal?.server ?? "";
-  const isDemo = serverName.toLowerCase().includes("demo");
-  const modeLabel = isDemo ? "Demo" : "Live";
+  // The broker reports the account type; never guess it from the server name.
+  const accountType = account.data?.account.type ?? "";
+  const isDemo = accountType === "demo";
+  const modeLabel = accountType ? accountType.charAt(0).toUpperCase() + accountType.slice(1) : "Unknown";
+  // What decides whether orders go out: shadow sends nothing.
+  const executionMode = status.data?.execution_mode ?? "—";
 
   let statusText = "Off";
   let statusTone: "long" | "short" | "warn" | "neutral" = "neutral";
@@ -33,7 +37,7 @@ export default function AgentPanel() {
     statusTone = "neutral";
   } else if (enabled) {
     if (isConnected) {
-      statusText = `Running · ${modeLabel}`;
+      statusText = `Running · ${executionMode}`;
       statusTone = "long";
     } else {
       statusText = "Error";

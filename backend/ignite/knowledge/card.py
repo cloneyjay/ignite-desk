@@ -23,13 +23,7 @@ import yaml
 SCOPES = ("risk_manager", "market_analyst", "fundamentals_desk", "desk_analyst")
 LAYERS = ("L1", "L2", "L3")
 STATUSES = ("draft", "reviewed")
-SKILL_IDS = (
-    "analysis_narrative",
-    "draft_review",
-    "news_bias",
-    "daily_brief",
-    "postmortem",
-)
+SKILL_IDS = ("analysis_narrative",)
 
 ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{2,64}$")
 FRONT_MATTER_RE = re.compile(r"^---[ \t]*\r?\n(.*?)\r?\n---[ \t]*\r?\n(.*)$", re.S)

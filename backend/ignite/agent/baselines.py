@@ -334,12 +334,15 @@ def baseline_report(
         if r.get("symbol") == symbol and r.get("executed") and r.get("r_multiple") is not None
     ]
     kronos = kronos_baseline(bars, forecasts, risk, **cost_kwargs)
-    rnd = random_baseline(bars, len(kronos["r_multiples"]), risk, seed=seed, **cost_kwargs)
     config = rt.config()
     trend = trend_baseline(
         bars, risk, entry_start=hhmm(config.entry_start_ny), flat_by=hhmm(config.flat_by_ny),
         **cost_kwargs,
     )
+    # Random trades as often as the busiest comparison, so it is never empty
+    # just because no Kronos forecasts were journaled.
+    n_random = max(len(agent_rs), kronos["trades"], trend["trades"])
+    rnd = random_baseline(bars, n_random, risk, seed=seed, **cost_kwargs)
 
     report = {
         "symbol": symbol,

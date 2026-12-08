@@ -20,7 +20,7 @@ const QUICK_PROMPTS = [
   "What are you watching?",
   "What is my current risk?",
   "Give me a daily brief.",
-  "Analyse XAUUSD M15.",
+  "Analyse gold on M15.",
 ];
 
 export default function AgentWorkbench({ streamStatus }: { streamStatus: StreamStatus }) {
@@ -189,7 +189,7 @@ function ChatWorkspace({ streamStatus, activeId }: { streamStatus: StreamStatus;
         className="min-h-0 flex-1 overflow-y-auto p-5 space-y-3 smooth-scroll"
       >
         {messages.isLoading && <div className="text-[12px] text-fog">Loading conversation…</div>}
-        {!messages.isLoading && messages.data.length === 0 && (
+        {!messages.isLoading && messages.data.length === 0 && !chat.isPending && (
           <div className="text-center py-16 text-fog text-[12px]">No messages yet. Start a conversation.</div>
         )}
         {messages.data.map((m) => (
@@ -199,6 +199,9 @@ function ChatWorkspace({ streamStatus, activeId }: { streamStatus: StreamStatus;
             onExecuteDraft={() => submit("execute that trade")}
           />
         ))}
+        {chat.isPending && chat.variables && (
+          <MessageBubble message={{ id: "pending", role: "user", content: typeof chat.variables === "string" ? chat.variables : chat.variables.text } as AgentMessage} />
+        )}
         {chat.isPending && <div className="text-[12px] text-gold-200">Agent is working…</div>}
       </div>
       <div className="border-t border-line/70 p-4 space-y-2">
@@ -390,49 +393,41 @@ function RightRail() {
   );
 }
 
-function escapeText(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
 // Inline markdown (**bold**, *italic*, `code`, [link](url)) -> React nodes.
-function inlineNodes(text: string): React.ReactNode {
-  const tokenRe = /(\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`|\[[^\]]+\]\([^)]+\))/g;
+// React escapes text itself; nothing here builds HTML.
+function inlineNodes(text: string): React.ReactNode[] {
+  const tokenRe = /\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|`[^`\n]+?`|\[[^\]]+\]\([^)]+\)/g;
   const nodes: React.ReactNode[] = [];
-  let lastIndex = 0;
-  text.replace(tokenRe, (match, offset) => {
-    const before = text.slice(lastIndex, offset);
-    if (before) nodes.push(escapeText(before));
-    lastIndex = offset + match.length;
-    let node: React.ReactNode;
-    if (match.startsWith("**") && match.endsWith("**") && match.length > 4) {
-      node = <strong key={`${offset}-b`}>{inlineNodes(match.slice(2, -2))}</strong>;
-    } else if (match.startsWith("*") && match.endsWith("*") && match.length > 2) {
-      node = <em key={`${offset}-i`}>{inlineNodes(match.slice(1, -1))}</em>;
-    } else if (match.startsWith("`") && match.endsWith("`") && match.length > 2) {
-      node = (
-        <code key={`${offset}-c`} className="font-mono text-[11px] text-paper/80">
+  let last = 0;
+  for (const m of text.matchAll(tokenRe)) {
+    const match = m[0];
+    const at = m.index ?? 0;
+    if (at > last) nodes.push(text.slice(last, at));
+    last = at + match.length;
+    if (match.startsWith("**")) {
+      nodes.push(<strong key={at}>{inlineNodes(match.slice(2, -2))}</strong>);
+    } else if (match.startsWith("*")) {
+      nodes.push(<em key={at}>{inlineNodes(match.slice(1, -1))}</em>);
+    } else if (match.startsWith("`")) {
+      nodes.push(
+        <code key={at} className="font-mono text-[11px] text-paper/80">
           {match.slice(1, -1)}
         </code>
       );
     } else {
-      const m = match.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-      node = m ? (
-        <a
-          key={`${offset}-l`}
-          href={m[2]}
-          className="text-gold-400 underline underline-offset-4 hover:text-gold-300"
-        >
-          {m[1]}
-        </a>
-      ) : (
-        escapeText(match)
+      const link = match.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      nodes.push(
+        link ? (
+          <a key={at} href={link[2]} className="text-gold-400 underline underline-offset-4 hover:text-gold-300">
+            {link[1]}
+          </a>
+        ) : (
+          match
+        )
       );
     }
-    nodes.push(node);
-    return match;
-  });
-  const rest = text.slice(lastIndex);
-  if (rest) nodes.push(escapeText(rest));
+  }
+  if (last < text.length) nodes.push(text.slice(last));
   return nodes;
 }
 
@@ -481,45 +476,67 @@ function TableBlock({ rows }: { rows: string[] }): React.ReactNode {
   );
 }
 
-// Render full markdown (headers, tables, lists, inline formatting) -> React nodes.
+// Line-based markdown: headings, bullet and numbered lists, tables, paragraphs.
+type MdBlock =
+  | { kind: "h"; level: number; text: string }
+  | { kind: "ul" | "ol"; items: string[] }
+  | { kind: "table"; rows: string[] }
+  | { kind: "p"; lines: string[] };
+
 function renderMarkdown(text: string): React.ReactNode {
-  const blocks = text.split(/\n\n+/).filter((b) => b.trim().length > 0);
+  const blocks: MdBlock[] = [];
+  for (const raw of text.split("\n")) {
+    const line = raw.trimEnd();
+    const prev = blocks[blocks.length - 1];
+    if (!line.trim() || /^-{3,}$/.test(line.trim())) {
+      blocks.push({ kind: "p", lines: [] });
+      continue;
+    }
+    const h = line.match(/^\s*(#{1,4})\s+(.*)$/);
+    const ul = line.match(/^\s*[-*•]\s+(.*)$/);
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (h) blocks.push({ kind: "h", level: h[1].length, text: h[2] });
+    else if (line.trim().startsWith("|")) {
+      if (prev?.kind === "table") prev.rows.push(line);
+      else blocks.push({ kind: "table", rows: [line] });
+    } else if (ul || ol) {
+      const kind = ul ? "ul" : "ol";
+      const item = (ul ?? ol)![1];
+      if (prev?.kind === kind) prev.items.push(item);
+      else blocks.push({ kind, items: [item] });
+    } else if (prev?.kind === "p") prev.lines.push(line.trim());
+    else blocks.push({ kind: "p", lines: [line.trim()] });
+  }
   return (
     <>
       {blocks.map((block, i) => {
-        const trimmed = block.trim();
-        if (!trimmed) return null;
-        const h = trimmed.match(/^(#{1,3})\s+(.*)$/);
-        if (h) {
-          const Tag: "h1" | "h2" | "h3" =
-            h[1].length === 1 ? "h1" : h[1].length === 2 ? "h2" : "h3";
+        if (block.kind === "h") {
           return (
-            <Tag
-              key={i}
-              className="font-semibold text-paper mt-2 mb-1 tracking-tight"
-            >
-              {inlineNodes(h[2])}
-            </Tag>
+            <div key={i} className={`mt-2 mb-1 font-semibold tracking-tight text-paper ${block.level <= 2 ? "text-[13px]" : ""}`}>
+              {inlineNodes(block.text)}
+            </div>
           );
         }
-        const lines = trimmed.split("\n");
-        if (lines.some((l) => l.includes("|"))) {
-          return <TableBlock key={i} rows={lines} />;
-        }
-        if (lines.every((l) => /^[-*]\s/.test(l) || l.trim() === "")) {
+        if (block.kind === "table") return <TableBlock key={i} rows={block.rows} />;
+        if (block.kind === "ul" || block.kind === "ol") {
+          const List = block.kind;
           return (
-            <ul key={i} className="list-disc pl-5 mt-1 mb-1 text-paper/90">
-              {lines
-                .filter((l) => l.trim())
-                .map((l, j) => (
-                  <li key={j}>{inlineNodes(l.replace(/^[-*]\s+/, ""))}</li>
-                ))}
-            </ul>
+            <List key={i} className={`${block.kind === "ul" ? "list-disc" : "list-decimal"} mt-1 mb-1 pl-5 text-paper/90`}>
+              {block.items.map((item, j) => (
+                <li key={j}>{inlineNodes(item)}</li>
+              ))}
+            </List>
           );
         }
+        if (block.kind !== "p" || !block.lines.length) return null;
         return (
           <p key={i} className="mt-1 mb-1">
-            {inlineNodes(trimmed)}
+            {block.lines.map((l, j) => (
+              <span key={j}>
+                {j > 0 && <br />}
+                {inlineNodes(l)}
+              </span>
+            ))}
           </p>
         );
       })}

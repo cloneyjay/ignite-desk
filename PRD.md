@@ -80,7 +80,7 @@ These are the rules an agent must not break while "improving" the code. If a tas
 
 ## Goal 3 — LLM-accessible tool harness
 
-**Statement:** Kronos, the MT5 MCP server (market data, calendar, execution), news, memory and strategies are tools the LLM discovers and calls. Intelligence comes from the LLM choosing and weighing tools.
+**Statement:** Kronos, the MT5 MCP server (market data, calendar, execution), news, plan replay, setup checks and memory are tools the LLM discovers and calls. Intelligence comes from the LLM choosing and weighing tools.
 
 **Success criteria:**
 - One `ToolRegistry` with typed input/output schemas and timeouts.

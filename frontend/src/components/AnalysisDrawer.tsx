@@ -538,8 +538,9 @@ function DraftPanel({
         <div className="grid grid-cols-2 gap-x-6">
           <Row label="Entry" value={price(draft.reference_price)} />
           <Row label="Risk" value={money(draft.risk_usd)} />
-          <Row label="Stop loss" value={`${price(draft.sl)} · ${number(Math.abs(draft.reference_price - draft.sl) / atr, 2)} ATR`} tone="short" />
-          <Row label="Take profit" value={`${price(draft.tp)} · ${number(Math.abs(draft.tp - draft.reference_price) / atr, 2)} ATR`} tone="long" />
+          {/* A blocked draft has no levels (0): show a dash, not a distance to zero. */}
+          <Row label="Stop loss" value={draft.sl ? `${price(draft.sl)} · ${number(Math.abs(draft.reference_price - draft.sl) / atr, 2)} ATR` : "—"} tone="short" />
+          <Row label="Take profit" value={draft.tp ? `${price(draft.tp)} · ${number(Math.abs(draft.tp - draft.reference_price) / atr, 2)} ATR` : "—"} tone="long" />
           <Row label="Risk %" value={percent(draft.risk_pct)} />
           <Row label="Margin" value={money(draft.margin)} />
           <Row label="Worst case" value={money(draft.worst_case_usd)} tone="short" />

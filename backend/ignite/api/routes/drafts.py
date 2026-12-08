@@ -24,6 +24,23 @@ def _draft_or_404(rt: Runtime, draft_id: str) -> dict[str, Any]:
     return draft
 
 
+# Declared before /drafts/{draft_id}, which would otherwise take "active" as an id.
+@router.get("/drafts/active")
+def active_drafts(rt: Runtime = Depends(get_rt), limit: int = 50) -> dict[str, Any]:
+    out = []
+    for d in rt.store.pending_drafts(limit=limit):
+        analysis = rt.store.get_analysis(d["analysis_id"]) or {}
+        out.append({
+            "id": d["id"],
+            "symbol": analysis.get("symbol"),
+            "side": d["side"],
+            "state": d["state"],
+            "created_at": d["created_at"],
+            "expires_at": d["expires_at"],
+        })
+    return {"drafts": out, "count": len(out)}
+
+
 @router.get("/drafts/{draft_id}")
 def get_draft(draft_id: str, rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
     draft = _draft_or_404(rt, draft_id)

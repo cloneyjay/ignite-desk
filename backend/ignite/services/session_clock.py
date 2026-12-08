@@ -92,3 +92,15 @@ def trading_day_start_utc(now_utc: datetime, config: Any) -> datetime:
     if ny < start:
         start -= timedelta(days=1)
     return start.astimezone(timezone.utc)
+
+
+def session_line(now_utc: datetime, config: Any) -> str:
+    """One line the LLM reads every turn: where the day stands and the entry floors."""
+    state = session_state(now_utc, config)
+    return (
+        f"session: {state.reason}; New York {state.ny_time}; "
+        f"minutes to last entry {state.minutes_to_last_entry}, "
+        f"to flat-by {state.minutes_to_flat}; "
+        f"min reward:risk {config.min_reward_risk:g}, "
+        f"max {config.max_trades_per_day} entries per day"
+    )

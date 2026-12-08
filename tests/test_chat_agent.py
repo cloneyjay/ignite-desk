@@ -172,21 +172,22 @@ def test_unified_chat_agent_declines_non_trading(rt):
     assert len(response.tool_calls) == 0
 
 
-def test_unified_chat_agent_web_search_tool_available(rt):
-    """The web.search tool is registered and available."""
+def test_no_outbound_search_tool(rt):
+    """Local only (PRD Invariant 8): the only outbound call is the LLM provider."""
     agent = UnifiedChatAgent(rt)
-    tool_names = [t.name for t in agent._get_tools()]
-    assert "web_search" in tool_names
+    assert "web_search" not in [t.name for t in agent._get_tools()]
 
 
-def test_web_search_executes(rt):
-    """web.search tool handler returns results or a configuration message."""
-    agent = UnifiedChatAgent(rt)
-    tools = {t.name: t for t in agent._get_tools()}
-    tool = tools.get("web_search")
-    assert tool is not None
-
-    result = tool.handler(rt, {"query": "XAUUSD gold price outlook"})
-    assert isinstance(result, dict)
-    assert "results" in result or "error" in result or "message" in result
+def test_desk_state_names_exact_symbols_and_modes(rt):
+    """The LLM gets the broker's exact symbol names and the live gates every turn."""
+    rt.store._conn.execute("DELETE FROM symbols")
+    rt.store.add_symbol({
+        "symbol": "XAUUSDm", "digits": 3, "point": 0.001, "contract_size": 100.0,
+        "tick_value": 0.0, "volume_min": 0.01, "volume_max": 200.0,
+        "volume_step": 0.01, "stops_level": 0,
+    })
+    state = UnifiedChatAgent(rt)._desk_state()
+    assert "XAUUSDm" in state
+    assert "execution mode" in state and "kill switch" in state
+    assert "session:" in state
 

@@ -30,7 +30,9 @@ class RiskConfig:
     sl_atr: float = 1.5
     tp_atr: float = 3.0
     min_rr: float = 2.0
-    max_spread_points: float = 30.0
+    # Spread as a fraction of ATR: the same cap whatever digits the broker quotes
+    # (2-digit XAUUSD and 3-digit XAUUSDm). Provisional default.
+    max_spread_atr: float = 0.15
     max_drift_atr: float = 0.30
 
 
@@ -101,8 +103,9 @@ def plan(
         return blocked("account equity is not positive")
     if config.risk_pct > config.max_risk_pct + 1e-12:
         return blocked(f"risk_pct {config.risk_pct:.3f} exceeds cap {config.max_risk_pct:.3f}")
-    if spread_points > config.max_spread_points:
-        return blocked(f"spread {spread_points:.0f} points above cap {config.max_spread_points:.0f}")
+    spread_atr = spread_points * spec.point / atr
+    if spread_atr > config.max_spread_atr:
+        return blocked(f"spread {spread_atr:.2f} ATR above cap {config.max_spread_atr:.2f}")
 
     sl_distance = config.sl_atr * atr
     tp_distance = config.tp_atr * atr
