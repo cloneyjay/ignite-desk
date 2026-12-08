@@ -14,28 +14,28 @@ def test_agent_config_defaults():
     cfg = AgentConfig()
     assert cfg.enabled is False
     assert cfg.cycle_interval_min == 30
-    assert cfg.session_open_hour == 3
+    assert cfg.entry_start_ny == "03:00"
     assert cfg.daily_loss_limit_pct == 0.06
     assert cfg.max_concurrent_positions == 10
     assert cfg.operating_mode == "prepare"
     assert cfg.execution_mode == "shadow"
     assert cfg.trail_sl_atr == 1.5
-    assert cfg.scale_in_atr == 1.5
-    assert cfg.scale_out_levels == (1.0, 2.0, 3.0)
+    assert cfg.min_reward_risk == 1.0
+    assert cfg.max_trades_per_day == 4
     assert cfg.max_correlation == 0.7
-    assert cfg.session_end_hour == 21
+    assert cfg.flat_by_ny == "16:30"
 
 
 def test_agent_config_from_env(monkeypatch):
     monkeypatch.setenv("IGNITE_AGENT_ENABLED", "true")
     monkeypatch.setenv("IGNITE_AGENT_CYCLE_INTERVAL_MIN", "15")
-    monkeypatch.setenv("IGNITE_AGENT_SESSION_OPEN_HOUR", "4")
+    monkeypatch.setenv("IGNITE_AGENT_ENTRY_START_NY", "08:00")
     monkeypatch.setenv("IGNITE_AGENT_DAILY_LOSS_PCT", "0.05")
     monkeypatch.setenv("IGNITE_AGENT_TRAIL_SL_ATR", "2.0")
-    monkeypatch.setenv("IGNITE_AGENT_SCALE_IN_ATR", "2.0")
-    monkeypatch.setenv("IGNITE_AGENT_SCALE_OUT_LEVELS", "1.0,2.0")
+    monkeypatch.setenv("IGNITE_AGENT_MIN_REWARD_RISK", "1.5")
+    monkeypatch.setenv("IGNITE_AGENT_MAX_TRADES_PER_DAY", "2")
     monkeypatch.setenv("IGNITE_AGENT_MAX_CORRELATION", "0.8")
-    monkeypatch.setenv("IGNITE_AGENT_SESSION_END_HOUR", "22")
+    monkeypatch.setenv("IGNITE_AGENT_FLAT_BY_NY", "15:55")
     monkeypatch.setenv("IGNITE_AGENT_TIMEFRAME", "M5")
     monkeypatch.setenv("IGNITE_AGENT_SYMBOLS", "XAUUSD,EURUSD")
     monkeypatch.setenv("IGNITE_AGENT_MAX_CONCURRENT", "5")
@@ -44,13 +44,13 @@ def test_agent_config_from_env(monkeypatch):
     cfg = AgentConfig.from_env()
     assert cfg.enabled is True
     assert cfg.cycle_interval_min == 15
-    assert cfg.session_open_hour == 4
+    assert cfg.entry_start_ny == "08:00"
     assert cfg.daily_loss_limit_pct == 0.05
     assert cfg.trail_sl_atr == 2.0
-    assert cfg.scale_in_atr == 2.0
-    assert cfg.scale_out_levels == (1.0, 2.0)
+    assert cfg.min_reward_risk == 1.5
+    assert cfg.max_trades_per_day == 2
     assert cfg.max_correlation == 0.8
-    assert cfg.session_end_hour == 22
+    assert cfg.flat_by_ny == "15:55"
     assert cfg.timeframe == "M5"
     assert cfg.symbols == ("XAUUSD", "EURUSD")
     assert cfg.max_concurrent_analyses == 5
@@ -64,7 +64,7 @@ def test_agent_config_from_env_partial(monkeypatch):
     cfg = AgentConfig.from_env()
     assert cfg.enabled is True
     assert cfg.cycle_interval_min == 30
-    assert cfg.session_open_hour == 3
+    assert cfg.entry_start_ny == "03:00"
     assert cfg.daily_loss_limit_pct == 0.06
     assert cfg.max_concurrent_positions == 10
     assert cfg.operating_mode == "prepare"

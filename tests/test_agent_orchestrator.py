@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
+from backend.ignite.agent.config import AgentConfig
+
 import pytest
 from unittest.mock import MagicMock
 
@@ -46,18 +50,13 @@ class FakeRuntime:
         self.tool_registry = ToolRegistry()
         self.store = MagicMock()
         self.store.append_agent_event = MagicMock()
-        self.config = MagicMock()
-        self.config.return_value.operating_mode = "autonomous"
-        self.config.return_value.execution_mode = "live"
-        self.config.return_value.autonomy_level = 2
         self.kill_switch = MagicMock(return_value=False)
 
     def config(self):
-        cfg = MagicMock()
-        cfg.operating_mode = "autonomous"
-        cfg.execution_mode = "live"
-        cfg.autonomy_level = 2
-        return cfg
+        return AgentConfig(operating_mode="autonomous", execution_mode="live", autonomy_level=2)
+
+    def now_utc(self):
+        return datetime(2026, 1, 6, 15, 0, tzinfo=timezone.utc)
 
     def kill_switch(self):
         return False

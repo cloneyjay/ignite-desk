@@ -13,8 +13,14 @@ Launch scope: **XAUUSD, demo account**. Architected for additional symbols and l
   market data, calendar, drafts) and returns a structured decision for every cycle,
   including no-trades. Every decision is journaled with provider, model and tools used.
 - The LLM decides; deterministic code **bounds** it. Risk caps, daily loss, position caps,
-  loss-streak breaker, spread/news/drift guards, mandatory stop loss and the kill switch are
-  config the LLM has no tool to change.
+  trades per day, loss-streak breaker, spread/news/drift guards, mandatory stop loss with a
+  minimum reward:risk, a stop never moved away from the entry, and the kill switch are config
+  the LLM has no tool to change.
+- **Day trading only.** Nothing is held through gold's 17:00 New York rollover. Entries are
+  allowed from `entry_start_ny` to `last_entry_ny` (default 03:00-15:00 New York) on
+  weekdays; from `flat_by_ny` (default 16:30) a scheduler guard closes every desk position,
+  even with the agent disabled or the kill switch on. Session times are New York time, so
+  they follow US daylight saving.
 - In UI mode the LLM can draft but never execute: execution needs a draft id plus an explicit
   confirmation. In `observe`/`prepare` modes the autonomous cycle runs the LLM in **shadow**:
   decisions are journaled, never executed. Autonomous execution is opt-in (operating_mode =
@@ -132,8 +138,9 @@ POST /api/drafts/{id}/execute    -> {confirm: true, token}
 
 The backend re-validates everything at execute time: state, expiry, kill switch,
 price drift, spread, open position on the symbol, margin, economic blackout,
-`trade_check_market_order`, then the gateway guards (daily loss, position caps,
-per-trade and portfolio risk caps, lot step, SL/TP sides) before the one send
+`trade_check_market_order`, then the gateway guards (session window, trades per day,
+daily loss, position caps, per-trade and portfolio risk caps, lot step, SL/TP sides,
+stop at least 3x the spread, minimum reward:risk) before the one send
 path, `gateway.place`, which also verifies the fill carries its SL/TP. The LLM
 has no path to this endpoint; autonomous entries use the same send path.
 
@@ -194,5 +201,9 @@ Results go to `spikes/kronos_latency/results.md`.
 - [x] P2 dashboard MVP (portfolio, watchlist, analysis drawer, execution dialog, history, news)
 - [x] P3 news narrative / agent chat
 - [x] Single LLM decision path, shadow mode for observe/prepare, decision journal, loss-streak breaker
-- [ ] P4 evaluation: score journaled decisions vs outcomes and baselines (follow-Kronos, no-trade); autonomy promotion/demotion on measured stats; pin model per decision
+- [x] P4 evaluation: decisions scored vs outcomes and baselines (no-trade, follow-Kronos, random); promotion/demotion ladder
+- [x] Execution core: one guarded send path, real P/L and R per close
+- [x] Day-trading session guard (New York time, flat before the rollover) and entry floors
+- [ ] MCP capability layer (pending orders, plan replay, setup checks)
+- [ ] Autonomous loop: persistent day plan, self-scheduled wake-ups, operator reports
 - [ ] P5 multi-symbol

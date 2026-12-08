@@ -349,6 +349,16 @@ class Store:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def count_trades_since(self, since_iso: str) -> int:
+        """Entries sent since ``since_iso``: any order except a send that failed
+        without ever opening a position."""
+        row = self._conn.execute(
+            "SELECT COUNT(*) FROM orders WHERE created_at >= ? "
+            "AND (state != 'failed' OR position_id IS NOT NULL)",
+            (since_iso,),
+        ).fetchone()
+        return int(row[0])
+
     def order_risk(self, position_id: str) -> float | None:
         row = self._conn.execute(
             """

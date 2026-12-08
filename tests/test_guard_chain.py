@@ -59,7 +59,13 @@ def test_kill_switch_blocks_modify_that_increases_risk(rt):
     assert result.code == "OK"
     # Modify that widens SL (increases risk) should fail
     result = rt.gateway.modify("12345", sl=3915.0, tp=3950.0)
-    assert result.code == "KILL_SWITCH"
+    assert result.code == "SL_WIDEN"
+
+
+def test_stop_never_widens_even_without_kill_switch(rt):
+    _add_position(rt, ticket="12345", side="buy", sl=3920.0, tp=3950.0)
+    assert rt.gateway.modify("12345", sl=3915.0, tp=3950.0).code == "SL_WIDEN"
+    assert rt.gateway.modify("12345", sl=3925.0, tp=3960.0).code == "OK"
 
 
 def test_mode_not_autonomous_blocks(rt):

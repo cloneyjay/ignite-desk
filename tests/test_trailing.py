@@ -89,39 +89,6 @@ def test_trailing_sl_respects_stops_level(rt):
         assert trail.new_sl > 3925.0, f"SL should move up, got {trail.new_sl}"
 
 
-def test_scale_in_at_1_5R(rt):
-    _seed_analysis_with_atr(rt, "XAUUSD", "M15", 2.0)
-    pos_dict = _create_position_dict(side="BUY", entry=3930.0, volume=0.02)
-    rt.store.upsert_agent_position(pos_dict)
-    
-    # Override quote to simulate 1.5R move (ATR=2.0, so 3.0 points move)
-    rt.mcp.quote_override = (3933.0, 3933.10)
-    
-    actions = PositionManager(rt, rt.config()).manage_position(AgentPosition(**pos_dict))
-    scale_in = next((a for a in actions if a.type == "SCALE_IN"), None)
-    
-    if scale_in:
-        assert scale_in.volume == 0.01, f"Scale in volume should be 0.01 (50%), got {scale_in.volume}"
-        assert scale_in.reason and "1.5" in scale_in.reason
-
-
-def test_scale_out_at_levels(rt):
-    _seed_analysis_with_atr(rt, "XAUUSD", "M15", 2.0)
-    pos_dict = _create_position_dict(side="BUY", entry=3930.0, volume=0.03)
-    rt.store.upsert_agent_position(pos_dict)
-    
-    rt.config_service.update({"scale_out_levels": [1.0, 2.0, 3.0]})
-    
-    rt.mcp.quote_override = (3932.0, 3932.10)
-    
-    actions = PositionManager(rt, rt.config()).manage_position(AgentPosition(**pos_dict))
-    scale_out = next((a for a in actions if a.type == "SCALE_OUT"), None)
-    
-    if scale_out:
-        assert scale_out.volume == 0.01, f"Scale out volume should be 0.01, got {scale_out.volume}"
-        assert scale_out.reason and "1.0" in scale_out.reason
-
-
 def test_trailing_sl_sell_only_moves_favorable(rt):
     _seed_analysis_with_atr(rt, "XAUUSD", "M15", 2.0)
     pos_dict = _create_position_dict(side="SELL", entry=3930.0, sl=3940.0, tp=3910.0)

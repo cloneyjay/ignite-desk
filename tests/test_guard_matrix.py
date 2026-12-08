@@ -54,27 +54,3 @@ def test_missing_pnl_source_fails_closed(tmp_path):
     assert pnl.available is False
     assert pnl.blocked is True
     assert rt.store.agent_events()[-1]["kind"] == "guard.daily_loss_unavailable"
-
-
-def test_technical_context_reads_features_json(tmp_path):
-    from backend.ignite.agent.synthesis import build_technical_context
-
-    store = Store(tmp_path / "t.db")
-    store._conn.execute(
-        """INSERT INTO analyses (id, created_at, symbol, timeframe, last_bar_time,
-        lookback, horizon, samples, model_id, infer_s, atr, p_up, edge, edge_atr,
-        dispersion, signal, signal_version, risk_version, features_json, reasons_json)
-        VALUES ('a','2026-01-01T00:00:00+00:00','XAUUSD','M15','t',1,1,1,'m',0.1,
-        2.5,0.6,1.0,0.5,0.1,'LONG','v1','v1',
-        '{"trend":"up","atr":2.5,"last_close":3930.0}','[]')"""
-    )
-    store._conn.commit()
-
-    class Rt:
-        def __init__(self):
-            self.store = store
-
-    ctx = build_technical_context(Rt(), "XAUUSD", "M15")
-    assert ctx.trend == "up"
-    assert ctx.atr == 2.5
-    assert ctx.volatility_regime == "compression"

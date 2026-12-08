@@ -25,6 +25,7 @@ from backend.ignite.agent.decision import (
 from backend.ignite.agent.evaluation import compact_feedback
 from backend.ignite.agent.llm_harness import HarnessResult, LLMHarness
 from backend.ignite.services.runtime import Runtime
+from backend.ignite.services.session_clock import session_state
 
 
 SYSTEM_PROMPT = """You are the trader. You make every trading decision for this desk; \
@@ -37,8 +38,15 @@ analysis_id and put its draft_id and analysis_id in links. A LONG decision must 
 a buy draft and a SHORT a sell draft.
 
 Rules you cannot change (the harness enforces them regardless of what you write):
-- Risk limits, daily loss, position caps, spread/news blackouts, kill switch.
-- Every entry needs a stop loss. Stale or drifted prices are rejected.
+- Day trading only: nothing is held through the 17:00 New York rollover. Entries \
+only inside the session's entry window; every position is closed at flat-by. The \
+session line in the user message says how many minutes are left; plan trades that \
+can reach their target before flat-by.
+- Risk limits, daily loss, position caps, trades per day, spread/news blackouts, \
+kill switch.
+- Every entry needs a stop loss and a target with at least the minimum \
+reward:risk, and the stop must be several spreads wide. A stop never moves away \
+from the entry once the trade is on. Stale or drifted prices are rejected.
 - Standing aside (NO_TRADE/WAIT) is a good decision when the edge is unclear. \
 Do not trade to be active.
 - Kronos output is probabilistic evidence, not a fact. Weigh p_up/edge against \
@@ -317,12 +325,24 @@ class Orchestrator:
             "role": "user",
             "content": (
                 f"Analyze {symbol} on {timeframe} and produce a trading decision.\n"
-                f"decision_id: {decision_id}\n\n"
+                f"decision_id: {decision_id}\n"
+                f"{self._session_line()}\n\n"
                 f"{self._recent_journal(symbol, timeframe)}\n\n"
                 f"{compact_feedback(self.rt)}"
             ),
         }
         return system_prompt, user_message
+
+    def _session_line(self) -> str:
+        config = self.rt.config()
+        state = session_state(self.rt.now_utc(), config)
+        return (
+            f"session: {state.reason}; New York {state.ny_time}; "
+            f"minutes to last entry {state.minutes_to_last_entry}, "
+            f"to flat-by {state.minutes_to_flat}; "
+            f"min reward:risk {config.min_reward_risk:g}, "
+            f"max {config.max_trades_per_day} entries per day"
+        )
 
     def _recent_journal(self, symbol: str, timeframe: str, limit: int = 8) -> str:
         """Compact memory of the agent's own recent decisions on this symbol."""

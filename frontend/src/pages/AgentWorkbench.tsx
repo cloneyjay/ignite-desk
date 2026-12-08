@@ -14,7 +14,6 @@ import type { AgentMessage, AgentSession } from "../lib/types";
 import { dateTime, money, percent, signedMoney } from "../lib/format";
 import { Badge, Button, Panel, Row } from "../components/ui";
 import { BoltIcon, PlusIcon } from "../components/icons";
-import { ToolRow } from "../components/ToolRow";
 import EvaluationPanel from "../components/EvaluationPanel";
 
 const QUICK_PROMPTS = [

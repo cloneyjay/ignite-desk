@@ -16,6 +16,7 @@ from backend.ignite.agent.config import (
     AgentConfig,
     ConfigError,
     check_ceilings,
+    check_session,
     validate_patch,
 )
 from backend.ignite.services.events import EventBus
@@ -66,6 +67,7 @@ class ConfigService:
         current = self.get()
         merged = replace(current, **clean)
         check_ceilings(merged.as_dict())
+        check_session(merged.as_dict())
         # Audit config change
         self._store.audit(
             "config",

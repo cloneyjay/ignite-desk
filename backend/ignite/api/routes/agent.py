@@ -23,6 +23,7 @@ from backend.ignite.agent.tools import _sanitize_for_json
 from backend.ignite.api.deps import get_rt
 from backend.ignite.api.errors import ApiError
 from backend.ignite.services.runtime import Runtime
+from backend.ignite.services.session_clock import NEW_YORK, session_state
 from backend.ignite.services.analysis_service import start_analysis
 from backend.ignite.services.broker import BrokerError
 from backend.ignite.market.symbols import add_to_watchlist, remove_from_watchlist
@@ -950,8 +951,6 @@ def agent_status(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
     # Daily PnL from ledger (realised + floating)
     daily_pnl = rt.ledger.daily().total_usd
 
-    # Compute next cycle time
-    from datetime import timedelta
     now = datetime.now(timezone.utc)
     next_cycle = _compute_next_cycle(now, config, enabled=config.enabled)
 
@@ -969,6 +968,7 @@ def agent_status(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
         "positions_open": len(positions),
         "daily_pnl": daily_pnl,
         "daily_loss_limit": config.daily_loss_limit_pct,
+        "session": session_state(now, config).as_dict(),
     }
 
 
@@ -1030,9 +1030,13 @@ def _compute_next_cycle(
 ) -> datetime | None:
     if enabled is False or (enabled is None and not config.enabled):
         return None
-    # Next session open
-    session_open = now.replace(hour=config.session_open_hour, minute=0, second=0, microsecond=0)
-    if now >= session_open:
+    # Next session open (entry_start, New York time; weekends skipped)
+    hour, minute = (int(v) for v in config.entry_start_ny.split(":"))
+    ny = now.astimezone(NEW_YORK)
+    session_open = ny.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if ny >= session_open:
+        session_open += timedelta(days=1)
+    while session_open.weekday() >= 5:
         session_open += timedelta(days=1)
     # Next interval
     interval_minutes = max(1, config.cycle_interval_min)

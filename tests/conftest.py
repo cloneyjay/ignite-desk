@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -9,6 +11,17 @@ from backend.ignite.api.app import create_app
 from backend.ignite.config import MCPSettings, Settings
 from backend.ignite.services.runtime import Runtime
 from tests.fakes import FakeForecast, FakeMCP
+
+
+# Tuesday 10:00 New York: inside the default entry window. Guards read the
+# session from Runtime.now_utc, so pinning it keeps the suite independent of
+# the wall clock; session tests set their own times.
+SESSION_OPEN_UTC = datetime(2026, 1, 6, 15, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _pin_session_clock(monkeypatch):
+    monkeypatch.setattr(Runtime, "now_utc", lambda self: SESSION_OPEN_UTC)
 
 
 def build_runtime(tmp_path) -> Runtime:

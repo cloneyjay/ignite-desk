@@ -527,16 +527,18 @@ export interface AgentConfig {
   symbols: string[];
   timeframe: string;
   cycle_interval_min: number;
-  session_open_hour: number;
+  entry_start_ny: string;
+  last_entry_ny: string;
+  flat_by_ny: string;
   max_concurrent_analyses: number;
   position_check_interval_sec: number;
   max_concurrent_positions: number;
   daily_loss_limit_pct: number;
   trail_sl_atr: number;
-  scale_in_atr: number;
-  scale_out_levels: number[];
+  min_reward_risk: number;
+  max_trades_per_day: number;
+  min_stop_spread_mult: number;
   max_correlation: number;
-  session_end_hour: number;
 }
 
 export interface AgentChatRequest {

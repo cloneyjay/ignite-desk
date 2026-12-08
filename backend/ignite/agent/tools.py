@@ -667,39 +667,6 @@ class ToolRegistry:
             )
         )
 
-        self._register(
-            ToolSpec(
-                name="execution_scale",
-                permission="execute",
-                description="Partial close or add to position",
-                input_schema={
-                    "type": "object",
-                    "properties": {
-                        "ticket": {"type": "string"},
-                        "side": {"type": "string", "enum": ["reduce", "add"]},
-                        "lots": {"type": "number"},
-                        "sl": {"type": ["number", "null"]},
-                        "tp": {"type": ["number", "null"]},
-                    },
-                    "required": ["ticket", "side", "lots"],
-                    "additionalProperties": False,
-                },
-                output_schema={
-                    "type": "object",
-                    "properties": {
-                        "ok": {"type": "boolean"},
-                        "code": {"type": "string"},
-                        "detail": {"type": "string"},
-                        "new_ticket": {"type": ["string", "null"]},
-                    },
-                    "required": ["ok", "code", "detail", "new_ticket"],
-                    "additionalProperties": False,
-                },
-                timeout_s=15.0,
-                handler=self._execution_scale,
-            )
-        )
-
         # ============================================================
         # READ tools (additional)
         # ============================================================
@@ -1551,10 +1518,6 @@ class ToolRegistry:
         reason = args.get("reason", "AGENT")
         result = rt.gateway.close(ticket, reason)
         return {"ok": result.ok, "code": result.code, "detail": result.detail}
-
-    async def _execution_scale(self, rt: Runtime, args: dict[str, Any]) -> dict[str, Any]:
-        # Not fully implemented yet - placeholder
-        return {"ok": False, "code": "NOT_IMPLEMENTED", "detail": "scale not yet implemented", "new_ticket": None}
 
     async def _position_list(self, rt: Runtime, args: dict[str, Any]) -> dict[str, Any]:
         positions = rt.store.agent_positions()

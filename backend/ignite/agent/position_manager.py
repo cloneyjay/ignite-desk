@@ -93,10 +93,9 @@ class AgentPosition:
 
 @dataclass
 class PositionAction:
-    type: Literal["TRAIL_SL", "SCALE_IN", "SCALE_OUT", "CLOSE"]
+    type: Literal["TRAIL_SL", "CLOSE"]
     ticket: str
     new_sl: float | None = None
-    volume: float | None = None
     reason: str | None = None
 
 
@@ -179,8 +178,6 @@ class PositionManager:
                 result = self.rt.gateway.close(
                     action.ticket, action.reason or "AGENT_EXIT"
                 )
-            elif action.type == "SCALE_OUT":
-                raise RuntimeError("MT5 MCP close tool does not support partial volume")
             else:
                 raise RuntimeError(f"unsupported position action {action.type}")
             if not result.ok:
@@ -297,55 +294,6 @@ class PositionManager:
                 return round(new_sl, 2)
         return None
 
-    def check_scale_in(self, pos: AgentPosition) -> "PositionAction | None":
-        """Check if we should scale in (add to winner)."""
-        if pos.scale_in_count >= 2:
-            return None
-
-        # Check if price moved 1.5R in our favour
-        atr = self._get_atr(pos.symbol)
-        if atr is None:
-            return None
-
-        move_atr = self._calculate_move_atr(pos)
-        if move_atr < 1.5:
-            return None
-
-        # 50% of original size
-        new_volume = round(pos.volume * 0.5, 2)
-        if new_volume < 0.01:
-            return None
-
-        return PositionAction(
-            type="SCALE_IN",
-            ticket=pos.ticket,
-            volume=new_volume,
-            reason=f"Scale in at {move_atr:.1f}R",
-        )
-
-    def check_scale_out(self, pos: AgentPosition) -> "PositionAction | None":
-        """Check if we should scale out (partial TP)."""
-        if pos.scale_out_count >= len(self.config.scale_out_levels):
-            return None
-
-        current_level = self.config.scale_out_levels[pos.scale_out_count]
-        # Check if price reached the next R level
-        move_atr = self._calculate_move_atr(pos)
-        if move_atr < current_level:
-            return None
-
-        # Close 1/3 of position at each level
-        volume = round(pos.volume / 3, 2)
-        if volume < 0.01:
-            volume = pos.volume
-
-        return PositionAction(
-            type="SCALE_OUT",
-            ticket=pos.ticket,
-            volume=volume,
-            reason=f"Scale out at {current_level}R",
-        )
-
     def check_exit_conditions(self, pos: AgentPosition, current_signal: str | None = None) -> str | None:
         """Check if position should be closed."""
         # Signal reversal
@@ -361,11 +309,6 @@ class PositionManager:
             return "DAILY_PNL_UNAVAILABLE"
         if pnl.blocked:
             return "DAILY_LOSS_LIMIT"
-
-        # Session end
-        now = datetime.now(timezone.utc)
-        if now.hour >= self.config.session_end_hour:
-            return "SESSION_END"
 
         # Correlation breach (simplified)
         if self._check_correlation_breach(pos):

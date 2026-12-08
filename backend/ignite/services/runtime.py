@@ -38,6 +38,7 @@ from backend.ignite.services.events import EventBus
 from backend.ignite.services.gateway import AgentExecutionGateway
 from backend.ignite.services.ledger import Ledger
 from backend.ignite.services.news import NewsService
+from backend.ignite.services.session_clock import NEW_YORK, session_state
 from backend.ignite.store.db import Store, utc_now
 
 CLOCK_TTL_S = 900
@@ -157,10 +158,14 @@ class Runtime:
         config = self.config()
         self.store.set_setting("agent_worker_started", utc_now())
 
-        # Cycle job: session open + interval
+        # Cycle job: session open (New York time, follows US daylight saving) + interval
+        start_hour, start_minute = (int(v) for v in config.entry_start_ny.split(":"))
         self.scheduler.add_job(
             self._run_cycle_job,
-            CronTrigger(hour=config.session_open_hour, minute=0, timezone="UTC"),
+            CronTrigger(
+                day_of_week="mon-fri", hour=start_hour, minute=start_minute,
+                timezone=NEW_YORK,
+            ),
             id="session_open",
             max_instances=1,
             coalesce=True,
@@ -185,6 +190,17 @@ class Runtime:
             misfire_grace_time=60,
         )
 
+        # Day-trading guard: flatten everything outside the session. Its own job
+        # so it runs with the agent disabled and the kill switch on.
+        self.scheduler.add_job(
+            self._session_flatten_job,
+            IntervalTrigger(seconds=config.position_check_interval_sec, timezone="UTC"),
+            id="session_flatten",
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=60,
+        )
+
         # Draft expiry job (every 60s)
         self.scheduler.add_job(
             self._expire_stale_drafts,
@@ -198,7 +214,8 @@ class Runtime:
         # Daily evaluation job (Goal 5): baseline comparison after session close
         self.scheduler.add_job(
             self._evaluation_job,
-            CronTrigger(hour=(config.session_end_hour + 1) % 24, minute=30, timezone="UTC"),
+            # 17:30 New York: inside gold's daily break, after every flat-by.
+            CronTrigger(day_of_week="mon-fri", hour=17, minute=30, timezone=NEW_YORK),
             id="daily_evaluation",
             max_instances=1,
             coalesce=True,
@@ -235,6 +252,12 @@ class Runtime:
             return
         try:
             self._cycle_running = True
+            session = session_state(self.now_utc(), self.config())
+            if not session.entries_open and (
+                session.must_be_flat or not self.store.agent_positions()
+            ):
+                # Nothing the cycle could do: no entries allowed, nothing to manage.
+                return
             if not self._shutdown.is_set():
                 from backend.ignite.agent.engine import AgentEngine
 
@@ -261,6 +284,44 @@ class Runtime:
             logging.getLogger("ignite.runtime").exception("Position management failed: %s", exc)
         finally:
             self._cycle_lock.release()
+
+    def _session_flatten_job(self) -> None:
+        if not self._shutdown.is_set():
+            try:
+                self.flatten_if_out_of_session()
+            except Exception as exc:  # noqa: BLE001
+                logging.getLogger("ignite.runtime").exception("Session flatten failed: %s", exc)
+
+    def flatten_if_out_of_session(self) -> list[str]:
+        """Close every desk position ("ignite " comment) outside the trading day.
+
+        A guard, not an LLM choice: it ignores the agent's enabled flag and the
+        kill switch (closing only reduces risk), and it re-checks every interval
+        until the book is flat, so a failed close is retried, never forgotten.
+        Returns the tickets it asked to close.
+        """
+        session = session_state(self.now_utc(), self.config())
+        if not session.must_be_flat:
+            return []
+        from backend.ignite.agent.position_manager import record_close
+
+        closed = []
+        for position in self.positions():
+            if not str(position.get("comment") or "").startswith("ignite "):
+                continue
+            ticket = str(position["ticket"])
+            result = self.gateway.close(ticket, "SESSION_END")
+            if result.ok:
+                closed.append(ticket)
+                record_close(self, ticket, "SESSION_END")
+            else:
+                self.store.append_agent_event(
+                    "session.flatten_failed",
+                    severity="critical",
+                    symbol=position.get("symbol"),
+                    payload={"ticket": ticket, "code": result.code, "detail": result.detail},
+                )
+        return closed
 
     def _expire_stale_drafts(self) -> None:
         """Expire drafts past their expires_at (TTL is applied at draft creation)."""

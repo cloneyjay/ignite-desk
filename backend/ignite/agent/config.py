@@ -7,7 +7,7 @@ module only defines the shape, defaults, env seeding and ceilings.
 from __future__ import annotations
 
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -39,12 +39,6 @@ def _parse_csv(value: str | None) -> tuple[str, ...]:
     return tuple(v.strip() for v in value.split(",") if v.strip())
 
 
-def _parse_float_csv(value: str | None) -> tuple[float, ...]:
-    if not value:
-        return ()
-    return tuple(float(v.strip()) for v in value.split(",") if v.strip())
-
-
 @dataclass(frozen=True)
 class AgentConfig:
     """Immutable agent configuration. Persisted as JSON by ``ConfigService``."""
@@ -57,8 +51,12 @@ class AgentConfig:
     symbols: tuple[str, ...] = ()
     timeframe: str = "M15"
     cycle_interval_min: int = 30
-    session_open_hour: int = 3
-    session_end_hour: int = 21
+    # Day-trading session, New York wall-clock time (gold's day ends at the
+    # 17:00 NY rollover). Entries only in [entry_start_ny, last_entry_ny);
+    # every position is flattened from flat_by_ny until the next entry_start_ny.
+    entry_start_ny: str = "03:00"
+    last_entry_ny: str = "15:00"
+    flat_by_ny: str = "16:30"
     max_concurrent_analyses: int = 3
     position_check_interval_sec: int = 60
     max_concurrent_positions: int = 10
@@ -68,8 +66,10 @@ class AgentConfig:
     max_risk_pct: float = 0.02
     daily_loss_limit_pct: float = 0.06
     trail_sl_atr: float = 1.5
-    scale_in_atr: float = 1.5
-    scale_out_levels: tuple[float, ...] = (1.0, 2.0, 3.0)
+    # Entry quality floors (guards, outside the LLM's reach).
+    min_reward_risk: float = 1.0
+    max_trades_per_day: int = 4
+    min_stop_spread_mult: float = 3.0
     max_correlation: float = 0.7
     max_consecutive_losses: int = 3
 
@@ -85,8 +85,9 @@ class AgentConfig:
             symbols=_parse_csv(os.getenv("IGNITE_AGENT_SYMBOLS")),
             timeframe=os.getenv("IGNITE_AGENT_TIMEFRAME", "M15"),
             cycle_interval_min=int(os.getenv("IGNITE_AGENT_CYCLE_INTERVAL_MIN", "30")),
-            session_open_hour=int(os.getenv("IGNITE_AGENT_SESSION_OPEN_HOUR", "3")),
-            session_end_hour=int(os.getenv("IGNITE_AGENT_SESSION_END_HOUR", "21")),
+            entry_start_ny=os.getenv("IGNITE_AGENT_ENTRY_START_NY", "03:00"),
+            last_entry_ny=os.getenv("IGNITE_AGENT_LAST_ENTRY_NY", "15:00"),
+            flat_by_ny=os.getenv("IGNITE_AGENT_FLAT_BY_NY", "16:30"),
             max_concurrent_analyses=int(os.getenv("IGNITE_AGENT_MAX_CONCURRENT", "3")),
             position_check_interval_sec=int(os.getenv("IGNITE_AGENT_POSITION_CHECK_SEC", "60")),
             max_concurrent_positions=int(
@@ -100,8 +101,9 @@ class AgentConfig:
             max_risk_pct=float(os.getenv("IGNITE_AGENT_MAX_RISK_PCT", "0.02")),
             daily_loss_limit_pct=float(os.getenv("IGNITE_AGENT_DAILY_LOSS_PCT", "0.06")),
             trail_sl_atr=float(os.getenv("IGNITE_AGENT_TRAIL_SL_ATR", "1.5")),
-            scale_in_atr=float(os.getenv("IGNITE_AGENT_SCALE_IN_ATR", "1.5")),
-            scale_out_levels=_parse_float_csv(os.getenv("IGNITE_AGENT_SCALE_OUT_LEVELS")),
+            min_reward_risk=float(os.getenv("IGNITE_AGENT_MIN_REWARD_RISK", "1.0")),
+            max_trades_per_day=int(os.getenv("IGNITE_AGENT_MAX_TRADES_PER_DAY", "4")),
+            min_stop_spread_mult=float(os.getenv("IGNITE_AGENT_MIN_STOP_SPREAD_MULT", "3.0")),
             max_correlation=float(os.getenv("IGNITE_AGENT_MAX_CORRELATION", "0.7")),
             max_consecutive_losses=int(os.getenv("IGNITE_AGENT_MAX_CONSECUTIVE_LOSSES", "3")),
         )
@@ -118,11 +120,15 @@ class AgentConfig:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> "AgentConfig":
-        data = dict(raw)
-        for key in ("symbols", "scale_out_levels"):
-            if isinstance(data.get(key), list):
-                data[key] = tuple(data[key])
+        # Keys from older versions (e.g. session_open_hour) are dropped, not fatal.
+        known = {f.name for f in fields(cls)}
+        data = {k: v for k, v in raw.items() if k in known}
+        if isinstance(data.get("symbols"), list):
+            data["symbols"] = tuple(data["symbols"])
         return cls(**data)
+
+
+_HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 
 class AgentConfigPatch(BaseModel):
@@ -139,8 +145,9 @@ class AgentConfigPatch(BaseModel):
     symbols: list[str] | None = None
     timeframe: str | None = None
     cycle_interval_min: int | None = None
-    session_open_hour: int | None = None
-    session_end_hour: int | None = None
+    entry_start_ny: str | None = Field(default=None, pattern=_HHMM)
+    last_entry_ny: str | None = Field(default=None, pattern=_HHMM)
+    flat_by_ny: str | None = Field(default=None, pattern=_HHMM)
     max_concurrent_analyses: int | None = None
     position_check_interval_sec: int | None = None
     max_concurrent_positions: int | None = None
@@ -150,8 +157,9 @@ class AgentConfigPatch(BaseModel):
     max_risk_pct: float | None = None
     daily_loss_limit_pct: float | None = None
     trail_sl_atr: float | None = None
-    scale_in_atr: float | None = None
-    scale_out_levels: list[float] | None = None
+    min_reward_risk: float | None = Field(default=None, ge=0)
+    max_trades_per_day: int | None = Field(default=None, ge=1)
+    min_stop_spread_mult: float | None = Field(default=None, ge=0)
     max_correlation: float | None = None
     max_consecutive_losses: int | None = None
 
@@ -162,6 +170,20 @@ def validate_patch(patch: dict[str, Any]) -> dict[str, Any]:
     except ValidationError as exc:
         raise ConfigError(str(exc)) from exc
     return model.model_dump(exclude_unset=True, exclude_none=True)
+
+
+# Gold's daily break starts at 17:00 New York; flat-by must leave room before it.
+LATEST_FLAT_BY_NY = "16:55"
+
+
+def check_session(values: dict[str, Any]) -> None:
+    """entry_start < last_entry <= flat_by <= 16:55 New York (HH:MM sorts as time)."""
+    start, last, flat = values["entry_start_ny"], values["last_entry_ny"], values["flat_by_ny"]
+    if not (start < last <= flat <= LATEST_FLAT_BY_NY):
+        raise ConfigError(
+            f"session must satisfy entry_start < last_entry <= flat_by <= "
+            f"{LATEST_FLAT_BY_NY} New York; got {start} / {last} / {flat}"
+        )
 
 
 def check_ceilings(values: dict[str, Any]) -> None:
