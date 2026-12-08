@@ -451,6 +451,8 @@ export interface AgentStatus {
   daily_loss_blocked: boolean;
   /** Price levels the agent asked to be woken at, by symbol. */
   watches: Record<string, { above: number | null; below: number | null; note: string; set_at: string }>;
+  /** The agent's plan for today, by symbol. */
+  plans: Record<string, { day: string; text: string; updated_at: string }>;
 }
 
 export interface AgentRisk {
@@ -537,7 +539,6 @@ export interface AgentConfig {
   position_check_interval_sec: number;
   max_concurrent_positions: number;
   daily_loss_limit_pct: number;
-  trail_sl_atr: number;
   min_reward_risk: number;
   max_trades_per_day: number;
   min_stop_spread_mult: number;

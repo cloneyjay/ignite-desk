@@ -4,7 +4,8 @@ A cycle decision may leave one watch per symbol: a price above and/or below.
 A job checks quotes every position-check interval and wakes one cycle for that
 symbol when the price crosses. A watch cannot trade: the woken cycle passes
 every guard like any other. It fires once, is replaced by the symbol's next
-decision, and lapses when the entry window closes.
+decision, and lapses once no cycle could act (entries closed and nothing to
+manage, or flat-by).
 """
 
 from __future__ import annotations

@@ -105,6 +105,20 @@ def test_watch_job_waits_while_the_kill_switch_is_on(rt, monkeypatch):
     assert runs == [] and "XAUUSD" in watches.watches(rt)
 
 
+def test_watch_outlives_the_entry_window_while_a_position_is_open(rt, monkeypatch):
+    watches.set_watch(rt, "XAUUSD", Watch(below=3920.0, note="protect the long"), NOW)
+    rt.store.upsert_agent_position({
+        "ticket": "1", "symbol": "XAUUSD", "side": "BUY", "entry_price": 3925.0,
+        "volume": 0.01, "sl": 3915.0, "tp": 3945.0, "opened_at": NOW.isoformat(),
+    })
+    # 15:30 New York: entries closed, flat-by (16:30) not reached.
+    monkeypatch.setattr(
+        Runtime, "now_utc", lambda self: datetime(2026, 1, 6, 20, 30, tzinfo=timezone.utc)
+    )
+    rt._watch_job()
+    assert "XAUUSD" in watches.watches(rt)
+
+
 def test_watches_lapse_when_entries_close(rt, monkeypatch):
     watches.set_watch(rt, "XAUUSD", Watch(above=3940.0), NOW)
     # 16:00 New York: after last entry (15:00).

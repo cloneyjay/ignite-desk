@@ -209,5 +209,6 @@ Results go to `spikes/kronos_latency/results.md`.
 - [x] Capability layer: fixed tool allowlist over MCP (raw MCP tools never reach the LLM)
 - [ ] Pending orders expiring at flat-by (awaiting operator approval: a new order type on the account)
 - [x] Watches: the agent leaves a price level; crossing it wakes one early cycle under every guard
-- [ ] Autonomous loop: persistent day plan, operator reports, reflection
+- [x] Day plan: the agent's plan per symbol, kept across cycles, reset each trading day
+- [ ] Autonomous loop: operator reports, reflection
 - [ ] P5 multi-symbol

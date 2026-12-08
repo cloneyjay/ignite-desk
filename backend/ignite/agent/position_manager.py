@@ -93,30 +93,41 @@ class AgentPosition:
 
 @dataclass
 class PositionAction:
-    type: Literal["TRAIL_SL", "CLOSE"]
+    type: Literal["CLOSE"]
     ticket: str
-    new_sl: float | None = None
     reason: str | None = None
 
 
 class PositionManager:
-    """Manages agent positions through full lifecycle."""
+    """Keeps the record of ignite positions true, and applies the one hard exit.
+
+    Trade management (moving a stop, taking profit early, closing on a changed
+    view) belongs to the LLM: its cycles and watches act through the gated
+    execute tools, where a stop never widens. This class only syncs positions,
+    tracks excursion, records closes with real P/L and R, and closes everything
+    when the daily loss limit is hit.
+    """
 
     def __init__(self, rt: Runtime, config: AgentConfig) -> None:
         self.rt = rt
         self.config = config
 
     def manage_all(self) -> list["PositionAction"]:
-        if not self._is_enabled() or self.rt.kill_switch():
-            return []
+        # Bookkeeping runs whatever the switches say: outcomes must be recorded.
         self._sync_positions()
-        actions = []
         positions = self.rt.store.agent_positions()
-        for pos_data in positions:
-            pos = AgentPosition.from_record(pos_data)
-            for action in self.manage_position(pos):
-                actions.append(action)
-                self._apply_action(action, pos)
+        for row in positions:
+            self._update_excursion(AgentPosition.from_record(row))
+        if not positions or not self._is_enabled() or self.rt.kill_switch():
+            return []
+        if not self.rt.ledger.daily().blocked:
+            return []
+        actions = [
+            PositionAction(type="CLOSE", ticket=row["ticket"], reason="DAILY_LOSS_LIMIT")
+            for row in positions
+        ]
+        for action in actions:
+            self._apply_action(action)
         return actions
 
     def _is_enabled(self) -> bool:
@@ -163,59 +174,26 @@ class PositionManager:
             if position["ticket"] not in live_tickets:
                 record_close(self.rt, position["ticket"], "BROKER_CLOSED")
 
-    def _apply_action(self, action: "PositionAction", pos: "AgentPosition") -> None:
-        """Send the action through the gateway — the only management write path.
+    def _apply_action(self, action: "PositionAction") -> None:
+        """Close through the gateway: the only management write path.
 
         PRD Invariant #3: agent code never calls broker MCP tools directly.
-        The gateway guards (position resolution, kill-switch risk-reduction
-        check, execution lock, audit event) apply to management actions too.
-        The gateway acquires the execution lock itself; do not nest it here.
         """
         try:
-            if action.type == "TRAIL_SL":
-                result = self.rt.gateway.modify(action.ticket, action.new_sl, pos.tp)
-            elif action.type == "CLOSE":
-                result = self.rt.gateway.close(
-                    action.ticket, action.reason or "AGENT_EXIT"
-                )
-            else:
-                raise RuntimeError(f"unsupported position action {action.type}")
+            result = self.rt.gateway.close(action.ticket, action.reason or "AGENT_EXIT")
             if not result.ok:
                 raise RuntimeError(f"{result.code}: {result.detail}")
-            if action.type == "CLOSE":
-                record_close(self.rt, action.ticket, action.reason or "AGENT_EXIT")
+            record_close(self.rt, action.ticket, action.reason or "AGENT_EXIT")
             self.rt.store.audit(
-                "agent",
-                f"position_{action.type.lower()}",
-                {"ticket": action.ticket, "reason": action.reason},
-                "ok",
+                "agent", "position_close", {"ticket": action.ticket, "reason": action.reason}, "ok"
             )
         except Exception as exc:  # noqa: BLE001 - preserve broker failure in audit
             self.rt.store.audit(
                 "agent",
-                f"position_{action.type.lower()}_failed",
+                "position_close_failed",
                 {"ticket": action.ticket, "reason": action.reason},
                 str(exc),
             )
-
-    def manage_position(self, pos: AgentPosition) -> list["PositionAction"]:
-        actions = []
-
-        # 1. Check exit conditions
-        exit_reason = self.check_exit_conditions(pos)
-        if exit_reason:
-            actions.append(PositionAction(type="CLOSE", ticket=pos.ticket, reason=exit_reason))
-            return actions
-
-        # 2. Track MFE/MAE (maximum favorable/adverse excursion in ATR)
-        self._update_excursion(pos)
-
-        # 3. Trail SL
-        new_sl = self.trail_sl(pos)
-        if new_sl is not None:
-            actions.append(PositionAction(type="TRAIL_SL", ticket=pos.ticket, new_sl=new_sl))
-
-        return actions
 
     def _update_excursion(self, pos: AgentPosition) -> None:
         """Update maximum favorable/adverse excursion in ATR terms."""
@@ -266,60 +244,6 @@ class PositionManager:
                     "last_managed_at": datetime.now(timezone.utc).isoformat(),
                 })
 
-    def trail_sl(self, pos: AgentPosition, atr: float | None = None) -> float | None:
-        """Calculate new trailing SL."""
-        if atr is None:
-            atr = self._get_atr(pos.symbol)
-
-        current_price = self._get_current_price(pos.symbol)
-        if current_price is None:
-            return None
-        if pos.side.upper() == "BUY":
-            if current_price <= pos.entry_price:
-                return None
-            new_sl = min(
-                current_price - self.config.trail_sl_atr * atr,
-                current_price - 0.01,
-            )
-            if pos.sl is None or new_sl > pos.sl:
-                return round(new_sl, 2)
-        else:
-            if current_price >= pos.entry_price:
-                return None
-            new_sl = max(
-                current_price + self.config.trail_sl_atr * atr,
-                current_price + 0.01,
-            )
-            if pos.sl is None or new_sl < pos.sl:
-                return round(new_sl, 2)
-        return None
-
-    def check_exit_conditions(self, pos: AgentPosition, current_signal: str | None = None) -> str | None:
-        """Check if position should be closed."""
-        # Signal reversal
-        if current_signal:
-            if pos.side.upper() == "BUY" and current_signal == "SHORT":
-                return "SIGNAL_REVERSAL"
-            if pos.side.upper() == "SELL" and current_signal == "LONG":
-                return "SIGNAL_REVERSAL"
-
-        # Daily loss limit
-        pnl = self.rt.ledger.daily()
-        if not pnl.available:
-            return "DAILY_PNL_UNAVAILABLE"
-        if pnl.blocked:
-            return "DAILY_LOSS_LIMIT"
-
-        # Correlation breach (simplified)
-        if self._check_correlation_breach(pos):
-            return "CORRELATION_BREACH"
-
-        # Max adverse excursion
-        if pos.max_adverse_atr and pos.max_adverse_atr > 3.0:
-            return "MAX_ADVERSE_EXCURSION"
-
-        return None
-
     def _get_atr(self, symbol: str) -> float | None:
         try:
             row = self.rt.store.latest_analysis(symbol, self.config.timeframe)
@@ -333,39 +257,9 @@ class PositionManager:
             pass
         return None
 
-    def _calculate_move_atr(self, pos: AgentPosition) -> float:
-        """Calculate current move in ATR terms."""
-        try:
-            atr = self._get_atr(pos.symbol)
-            if atr is None or atr == 0:
-                return 0.0
-
-            current_price = self._get_current_price(pos.symbol)
-            if current_price is None:
-                return 0.0
-
-            if pos.side.upper() == "BUY":
-                move = current_price - pos.entry_price
-            else:
-                move = pos.entry_price - current_price
-
-            return move / atr
-        except Exception:
-            return 0.0
-
     def _get_current_price(self, symbol: str) -> float | None:
         try:
             bid, ask = self.rt.quote(symbol)
             return (bid + ask) / 2
         except Exception:
             return None
-
-    def _check_correlation_breach(self, pos: AgentPosition) -> bool:
-        """Check if adding this position would breach correlation limits."""
-        positions = self.rt.store.agent_positions()
-        if len(positions) < 2:
-            return False
-
-        # Simplified: check if we already have a position in same direction
-        same_direction = sum(1 for p in positions if p["side"].upper() == pos.side.upper() and p["ticket"] != pos.ticket)
-        return same_direction >= self.config.max_concurrent_positions

@@ -68,6 +68,8 @@ class Decision(BaseModel):
     invalidate_if: list[str]
     links: Links
     watch: Watch | None = None
+    # Today's plan for the symbol; None keeps the current one (agent/day_plan.py).
+    plan: str | None = None
 
 
 @dataclass(frozen=True)

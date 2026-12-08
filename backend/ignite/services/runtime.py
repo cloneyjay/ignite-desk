@@ -279,11 +279,7 @@ class Runtime:
             return
         try:
             self._cycle_running = True
-            session = session_state(self.now_utc(), self.config())
-            if not session.entries_open and (
-                session.must_be_flat or not self.store.agent_positions()
-            ):
-                # Nothing the cycle could do: no entries allowed, nothing to manage.
+            if not self._cycle_useful():
                 return
             if not self._shutdown.is_set():
                 from backend.ignite.agent.engine import AgentEngine
@@ -296,15 +292,22 @@ class Runtime:
             self._cycle_running = False
             self._cycle_lock.release()
 
+    def _cycle_useful(self) -> bool:
+        """False when a cycle could do nothing: no entries allowed, nothing to manage."""
+        session = session_state(self.now_utc(), self.config())
+        return session.entries_open or (
+            not session.must_be_flat and bool(self.store.agent_positions())
+        )
+
     def _watch_job(self) -> None:
-        """Wake a cycle for crossed watches. Watches lapse when entries close."""
+        """Wake a cycle for crossed watches. Watches lapse once no cycle could act."""
         from backend.ignite.agent import watch as watches
 
         try:
             config = self.config()
             if not watches.watches(self):
                 return
-            if not session_state(self.now_utc(), config).entries_open:
+            if not self._cycle_useful():
                 watches.clear_all(self)
                 return
             if not config.enabled or self.kill_switch():

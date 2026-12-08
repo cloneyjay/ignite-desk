@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from backend.ignite.agent import day_plan
 from backend.ignite.agent import watch as watches
 from backend.ignite.agent.chat_agent import UnifiedChatAgent
 from backend.ignite.agent.config import AgentConfig, AgentConfigPatch, ConfigError
@@ -419,6 +420,7 @@ def agent_status(rt: Runtime = Depends(get_rt)) -> dict[str, Any]:
         "daily_loss_limit_usd": pnl.loss_limit_usd,
         "daily_loss_blocked": pnl.blocked,
         "watches": watches.watches(rt),
+        "plans": day_plan.plans(rt, now),
         "session": session_state(now, config).as_dict(),
     }
 

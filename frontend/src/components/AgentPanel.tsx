@@ -65,6 +65,15 @@ export default function AgentPanel() {
         <MetricTile label="P&L" value={pnlDisplay} tone={pnlTone} />
       </div>
 
+      {Object.entries(status.data?.plans ?? {}).map(([symbol, p]) => (
+        <div key={symbol} className="border border-line/60 px-2.5 py-2">
+          <p className="text-[9px] font-semibold uppercase tracking-[0.08em] text-text-muted">
+            Day plan · {symbol}
+          </p>
+          <p className="mt-1 text-[11px] leading-snug text-fog">{p.text}</p>
+        </div>
+      ))}
+
       {Object.entries(status.data?.watches ?? {}).map(([symbol, w]) => (
         <p key={symbol} className="font-mono text-[10.5px] text-fog">
           Watching {symbol}

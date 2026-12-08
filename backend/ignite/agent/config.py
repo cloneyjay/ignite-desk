@@ -63,7 +63,6 @@ class AgentConfig:
     risk_pct: float = 0.02
     max_risk_pct: float = 0.02
     daily_loss_limit_pct: float = 0.06
-    trail_sl_atr: float = 1.5
     # Entry quality floors (guards, outside the LLM's reach).
     min_reward_risk: float = 1.0
     max_trades_per_day: int = 4
@@ -95,7 +94,6 @@ class AgentConfig:
             risk_pct=float(os.getenv("IGNITE_AGENT_RISK_PCT", "0.02")),
             max_risk_pct=float(os.getenv("IGNITE_AGENT_MAX_RISK_PCT", "0.02")),
             daily_loss_limit_pct=float(os.getenv("IGNITE_AGENT_DAILY_LOSS_PCT", "0.06")),
-            trail_sl_atr=float(os.getenv("IGNITE_AGENT_TRAIL_SL_ATR", "1.5")),
             min_reward_risk=float(os.getenv("IGNITE_AGENT_MIN_REWARD_RISK", "1.0")),
             max_trades_per_day=int(os.getenv("IGNITE_AGENT_MAX_TRADES_PER_DAY", "4")),
             min_stop_spread_mult=float(os.getenv("IGNITE_AGENT_MIN_STOP_SPREAD_MULT", "3.0")),
@@ -149,7 +147,6 @@ class AgentConfigPatch(BaseModel):
     risk_pct: float | None = None
     max_risk_pct: float | None = None
     daily_loss_limit_pct: float | None = None
-    trail_sl_atr: float | None = None
     min_reward_risk: float | None = Field(default=None, ge=0)
     max_trades_per_day: int | None = Field(default=None, ge=1)
     min_stop_spread_mult: float | None = Field(default=None, ge=0)

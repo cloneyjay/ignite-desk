@@ -25,6 +25,7 @@ from backend.ignite.agent.config import AgentConfig
 from backend.ignite.agent.decision import Decision
 from backend.ignite.agent.evaluation import harness_fingerprint
 from backend.ignite.agent.orchestrator import SYSTEM_PROMPT, Orchestrator
+from backend.ignite.agent import day_plan
 from backend.ignite.agent import watch as watches
 from backend.ignite.services.execution import (
     ExecutionError,
@@ -325,6 +326,10 @@ class AgentEngine:
         executed, execution_error, p_up, edge_atr = act_on_decision(
             self.rt, decision, meta=meta, source="cycle"
         )
+        try:
+            day_plan.set_plan(self.rt, symbol, decision.plan, self.rt.now_utc())
+        except Exception:  # noqa: BLE001 - a note, never a blocker
+            pass
         # Every decision replaces the symbol's watch (none clears it).
         try:
             dropped = watches.set_watch(self.rt, symbol, decision.watch, self.rt.now_utc())

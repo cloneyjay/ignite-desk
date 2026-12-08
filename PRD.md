@@ -62,7 +62,9 @@ These are the rules an agent must not break while "improving" the code. If a tas
 - A user message and a scheduler tick both route through `LLMHarness`.
 - In `observe`/`prepare` modes the scheduled cycle runs the LLM in shadow: decisions are journaled and never executed.
 - The agent can ask to be woken: a cycle decision may leave a price watch (above/below + note) on its symbol; when the price crosses, one early cycle runs for that symbol under every guard. A watch never trades, fires once, is replaced by the next decision and lapses when the entry window closes.
-  *Status:* watches done. Open (Phase 3): a persistent day plan, reports to the operator (channel undecided: Invariant 8 limits outbound calls), reflection.
+- Open positions are managed by the LLM (tighten the stop, close early) through the gated execute tools; nothing deterministic trails or closes them except flat-by and the daily loss limit.
+- The agent keeps a day plan per symbol (bias, levels, what would make it act): each cycle reads it back and keeps or revises it; it resets each New York trading day and is never a rule.
+  *Status:* watches and the day plan done. Open (Phase 3): reports to the operator (channel undecided: Invariant 8 limits outbound calls), reflection.
 
 **Non-goals:** multi-user or multi-tenant support; public exposure of the API.
 

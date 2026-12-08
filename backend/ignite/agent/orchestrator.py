@@ -24,6 +24,7 @@ from backend.ignite.agent.decision import (
 )
 from backend.ignite.agent.evaluation import compact_feedback
 from backend.ignite.agent.llm_harness import HarnessResult, LLMHarness
+from backend.ignite.agent import day_plan
 from backend.ignite.agent import watch as watches
 from backend.ignite.services.runtime import Runtime
 from backend.ignite.services.session_clock import session_line
@@ -40,6 +41,12 @@ plan_replay gives the odds of target-first vs stop-first by flat-by from recent 
 sessions; weigh them against the break-even it reports and say how in your evidence. \
 A LONG decision must match \
 a buy draft and a SHORT a sell draft.
+
+Open positions are yours to manage: nothing trails or closes them for you except \
+flat-by and the daily loss limit. Each cycle, review your open positions in the user \
+message: tighten the stop with execution_modify_position (it can only move toward \
+profit) or close with execution_close_position when your view changed, and set a \
+watch on the level that would need you before the next cycle.
 
 Rules you cannot change (the harness enforces them regardless of what you write):
 - Day trading only: nothing is held through the 17:00 New York rollover. Entries \
@@ -64,8 +71,15 @@ that just failed without a new reason.
 Watch: when you stand aside waiting for a level, set "watch" with the price \
 "above" and/or "below" that would change your mind and a short note of your plan. \
 You are woken once, early, when the price crosses it; your next decision on the \
-symbol replaces it (omit or null clears it). It lapses when the entry window closes. \
+symbol replaces it (omit or null clears it). It lapses when entries are closed and \
+you hold nothing on the symbol, and at flat-by. \
 A watch never trades: the woken cycle decides again under every rule.
+
+Day plan: keep a short plan for the symbol for today in "plan" (bias, key levels, \
+what would make you enter or stand aside for the day). Your current plan is in the \
+user message. Omit "plan" (null) to keep it; rewrite it only when something changed, \
+and say what. It resets each trading day. It is your note, not a rule: every entry \
+still needs a draft, a plan_replay and every guard.
 
 Final response: ONLY a JSON object, no prose, matching the Decision schema exactly:
 {"symbol": str, "timeframe": str, "action": "LONG|SHORT|NO_TRADE|WAIT|MONITOR|CLOSE|MODIFY", \
@@ -73,7 +87,8 @@ Final response: ONLY a JSON object, no prose, matching the Decision schema exact
 "entry": {"type": "market|limit", "price": float}, "risk": {"lots": float, "sl": float, \
 "tp": float}, "expected_rr": float, "invalidate_if": [str], \
 "links": {"analysis_id": str|null, "draft_id": str|null, "decision_id": str}, \
-"watch": {"above": float|null, "below": float|null, "note": str}|null}
+"watch": {"above": float|null, "below": float|null, "note": str}|null, \
+"plan": str|null}
 Use the decision_id given in the user message."""
 
 
@@ -337,12 +352,29 @@ class Orchestrator:
                 f"Analyze {symbol} on {timeframe} and produce a trading decision.\n"
                 f"decision_id: {decision_id}\n"
                 f"{self._session_line()}\n"
-                f"{watch_line}\n\n"
+                f"{watch_line}\n"
+                f"{self._open_positions(symbol)}\n"
+                f"Your day plan for {symbol}: "
+                f"{day_plan.describe(day_plan.plans(self.rt, self.rt.now_utc()).get(symbol))}\n\n"
                 f"{self._recent_journal(symbol, timeframe)}\n\n"
                 f"{compact_feedback(self.rt)}"
             ),
         }
         return system_prompt, user_message
+
+    def _open_positions(self, symbol: str) -> str:
+        try:
+            rows = [p for p in self.rt.store.agent_positions() if p.get("symbol") == symbol]
+        except Exception:  # noqa: BLE001 - context is best effort
+            rows = []
+        if not rows:
+            return f"Your open positions on {symbol}: none."
+        items = "; ".join(
+            f"ticket {p['ticket']} {p['side']} {p['volume']} lots entry {p['entry_price']} "
+            f"sl {p.get('sl')} tp {p.get('tp')}"
+            for p in rows
+        )
+        return f"Your open positions on {symbol}: {items}."
 
     def _session_line(self) -> str:
         return session_line(self.rt.now_utc(), self.rt.config())
