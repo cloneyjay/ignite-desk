@@ -38,8 +38,14 @@ def fetch_bars(
     symbol: str,
     timeframe: str,
     count: int,
+    *,
+    allow_gaps: bool = False,
 ) -> pd.DataFrame:
-    """Return the last `count` *closed* bars, UTC-indexed, oldest first."""
+    """Return the last `count` *closed* bars, UTC-indexed, oldest first.
+
+    ``allow_gaps`` skips the intraday-gap check for long histories, where
+    holiday early closes are real gaps (replay drops incomplete sessions).
+    """
     if timeframe not in TIMEFRAME_MINUTES:
         raise MarketDataError(f"unsupported timeframe {timeframe!r}")
     minutes = TIMEFRAME_MINUTES[timeframe]
@@ -89,11 +95,11 @@ def fetch_bars(
     if len(df) < count:
         raise MarketDataError(f"only {len(df)} closed bars available, need {count}")
 
-    _validate(df, timeframe, minutes)
+    _validate(df, timeframe, minutes, check_gaps=not allow_gaps)
     return df
 
 
-def _validate(df: pd.DataFrame, timeframe: str, minutes: int) -> None:
+def _validate(df: pd.DataFrame, timeframe: str, minutes: int, check_gaps: bool = True) -> None:
     if df[["open", "high", "low", "close"]].isna().values.any():
         raise MarketDataError("NaN in OHLC")
     if not df["time"].is_monotonic_increasing:
@@ -107,7 +113,7 @@ def _validate(df: pd.DataFrame, timeframe: str, minutes: int) -> None:
 
     # Intraday gaps: allow up to 4 hours (daily maintenance break on XAUUSD is
     # ~2h around 22:45 server). Flag longer intraday holes; weekends are >24h.
-    if minutes <= 60:
+    if check_gaps and minutes <= 60:
         deltas = df["time"].diff().dropna()
         for idx, delta in deltas.items():
             if pd.Timedelta(hours=4) <= delta < pd.Timedelta(hours=20):

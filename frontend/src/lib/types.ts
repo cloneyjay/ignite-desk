@@ -760,6 +760,7 @@ export interface BaselineReport {
   no_trade: { sum_r: number; est_usd: number; note: string };
   kronos: BaselineStats & { forecasts?: number };
   random: BaselineStats & { n_trades?: number; seed?: number };
+  trend?: BaselineStats & { rule?: string };
   disclaimer: string;
 }
 

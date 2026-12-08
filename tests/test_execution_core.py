@@ -73,6 +73,7 @@ def test_llm_buy_draft_is_stored_long_and_executes(rt):
 def test_engine_accepts_long_draft_for_long_decision(rt):
     """Was: engine compared 'long' against 'buy' and called it a mismatch."""
     draft = _llm_draft(rt, side="buy")
+    rt.store.save_replay(draft["id"], {"target_first": 0.5})
     engine = AgentEngine(rt, AgentConfig())
     assert engine._validate_entry(_decision("LONG", draft["id"])) is None
     assert engine._validate_entry(_decision("SHORT", draft["id"])) is not None

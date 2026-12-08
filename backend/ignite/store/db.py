@@ -53,7 +53,7 @@ class Store:
     def _migrate(self) -> None:
         """Add columns introduced after a database file was first created."""
         wanted = {
-            "drafts": {"margin": "REAL", "worst_case_usd": "REAL"},
+            "drafts": {"margin": "REAL", "worst_case_usd": "REAL", "replay_json": "TEXT"},
             "orders": {"position_id": "TEXT", "comment": "TEXT", "error": "TEXT"},
             "agent_config": {"version": "INTEGER NOT NULL DEFAULT 1"},
             "agent_positions": {
@@ -222,6 +222,12 @@ class Store:
     def get_draft(self, draft_id: str) -> dict[str, Any] | None:
         row = self._conn.execute("SELECT * FROM drafts WHERE id=?", (draft_id,)).fetchone()
         return dict(row) if row else None
+
+    def save_replay(self, draft_id: str, replay: dict[str, Any]) -> None:
+        """Attach the latest plan_replay result to its draft."""
+        self._conn.execute(
+            "UPDATE drafts SET replay_json=? WHERE id=?", (json.dumps(replay), draft_id)
+        )
 
     def pending_drafts(self, limit: int = 20) -> list[dict[str, Any]]:
         rows = self._conn.execute(

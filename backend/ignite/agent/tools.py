@@ -16,6 +16,9 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pandas as pd
 
+# About 43 trading days of M5 bars: the plan_replay pool.
+REPLAY_BARS = 12_000
+
 if TYPE_CHECKING:
     from backend.ignite.services.runtime import Runtime
 
@@ -474,6 +477,66 @@ class ToolRegistry:
                 },
                 timeout_s=30.0,
                 handler=self._analysis_run,
+            )
+        )
+
+        self._register(
+            ToolSpec(
+                name="setup_check",
+                permission="read",
+                description=(
+                    "State of an intraday setup on closed bars only (a wick is not a "
+                    "trigger). kind=opening_range: the range from range_start_ny for "
+                    "range_minutes (e.g. 03:00 London open, 08:20 COMEX open), then the first "
+                    "close above its high or below its low. kind=level: the first close "
+                    "above/below a price since since_ny. A trigger more than one bar old is "
+                    "flagged late. Reports state; it never trades."
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "symbol": {"type": "string"},
+                        "kind": {"type": "string", "enum": ["opening_range", "level"]},
+                        "timeframe": {"type": "string", "enum": ["M5", "M15"]},
+                        "range_start_ny": {"type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"},
+                        "range_minutes": {"type": "integer", "minimum": 5, "maximum": 240},
+                        "level": {"type": "number"},
+                        "direction": {"type": "string", "enum": ["above", "below"]},
+                        "since_ny": {"type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"},
+                    },
+                    "required": ["symbol", "kind"],
+                    "additionalProperties": False,
+                },
+                output_schema={"type": "object"},
+                timeout_s=15.0,
+                handler=self._setup_check,
+            )
+        )
+
+        self._register(
+            ToolSpec(
+                name="plan_replay",
+                permission="read",
+                description=(
+                    "Honest odds for a draft before entering: replays the rest of today's "
+                    "session 10,000 times from same-time-of-day M5 bars of recent sessions, "
+                    "and re-runs the same stop/target geometry on each past session. Returns "
+                    "target-first / stop-first / neither-by-flat-by odds, average R, history "
+                    "and a verdict against break-even. Required before an autonomous entry. "
+                    "A simulation, not a prediction."
+                ),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "draft_id": {"type": "string"},
+                        "seed": {"type": "integer"},
+                    },
+                    "required": ["draft_id"],
+                    "additionalProperties": False,
+                },
+                output_schema={"type": "object"},
+                timeout_s=60.0,
+                handler=self._plan_replay,
             )
         )
 
@@ -1403,6 +1466,76 @@ class ToolRegistry:
             "edge_atr": forecast.get("edge_atr", 0.0),
             "dispersion": forecast.get("dispersion", 1.0),
         }
+
+    async def _setup_check(self, rt: Runtime, args: dict[str, Any]) -> dict[str, Any]:
+        from backend.ignite.analysis.setups import level_cross, opening_range
+        from backend.ignite.market import bars as bar_mod
+        from backend.ignite.services.session_clock import NEW_YORK, hhmm
+
+        timeframe = args.get("timeframe", "M5")
+        minutes = bar_mod.TIMEFRAME_MINUTES[timeframe]
+        # A little over one day of closed bars covers today's session.
+        bars = bar_mod.fetch_bars(
+            rt.mcp, rt.clock(), args["symbol"], timeframe, (26 * 60) // minutes, allow_gaps=True
+        )
+        now = rt.now_utc()
+        ny_offset = now.astimezone(NEW_YORK).utcoffset()
+        now_ny = (now.replace(tzinfo=None) + ny_offset)
+        common = {"ny_offset": ny_offset, "now_ny": now_ny, "bar_minutes": minutes}
+        if args["kind"] == "opening_range":
+            result = opening_range(
+                bars,
+                range_start=hhmm(args.get("range_start_ny", "03:00")),
+                range_minutes=int(args.get("range_minutes", 15)),
+                **common,
+            )
+        else:
+            if "level" not in args or "direction" not in args:
+                raise RuntimeError("kind=level needs level and direction")
+            result = level_cross(
+                bars,
+                level=float(args["level"]),
+                direction=args["direction"],
+                since=hhmm(args.get("since_ny", rt.config().entry_start_ny)),
+                **common,
+            )
+        return {"symbol": args["symbol"], "timeframe": timeframe, "kind": args["kind"], **result}
+
+    async def _plan_replay(self, rt: Runtime, args: dict[str, Any]) -> dict[str, Any]:
+        from backend.ignite.analysis.replay import Plan, replay_plan
+        from backend.ignite.market import bars as bar_mod
+        from backend.ignite.services.execution import normalize_side
+        from backend.ignite.services.session_clock import NEW_YORK, hhmm
+
+        draft_id = args["draft_id"]
+        draft = rt.store.get_draft(draft_id)
+        if draft is None:
+            raise RuntimeError(f"draft {draft_id} not found")
+        analysis = rt.store.get_analysis(draft["analysis_id"])
+        if analysis is None:
+            raise RuntimeError(f"analysis for draft {draft_id} not found")
+        plan = Plan(
+            normalize_side(draft["side"]),
+            float(draft["reference_price"]),
+            float(draft["sl"]),
+            float(draft["tp"]),
+        )
+        config = rt.config()
+        bars = bar_mod.fetch_bars(
+            rt.mcp, rt.clock(), analysis["symbol"], "M5", REPLAY_BARS, allow_gaps=True
+        )
+        now = rt.now_utc()
+        result = replay_plan(
+            bars,
+            plan,
+            entry_utc=now,
+            ny_offset=now.astimezone(NEW_YORK).utcoffset(),
+            entry_start=hhmm(config.entry_start_ny),
+            flat_by=hhmm(config.flat_by_ny),
+            seed=int(args.get("seed", 19)),
+        )
+        rt.store.save_replay(draft_id, result)
+        return {"draft_id": draft_id, "symbol": analysis["symbol"], "side": plan.side, **result}
 
     async def _analysis_run(self, rt: Runtime, args: dict[str, Any]) -> dict[str, Any]:
         from backend.ignite.services.analysis_service import start_analysis

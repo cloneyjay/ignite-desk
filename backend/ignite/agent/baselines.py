@@ -1,4 +1,4 @@
-"""Goal 5 (d): baseline comparisons — no-trade, follow-Kronos, random.
+"""Goal 5 (d): baseline comparisons — no-trade, follow-Kronos, random, trend rule.
 
 PRD Goal 5: results are compared against baselines — no-trade, always-follow-
 Kronos with the same risk rules, and random with the same risk rules — after
@@ -12,6 +12,10 @@ only"):
   the ``analyses`` table. Those were made live without future data, so the
   replay is out-of-sample by construction. No refitting, no signal research.
 - The random baseline uses a seeded PRNG (seed journaled for reproducibility).
+- The trend rule is the bar LLM traders most often fail to beat in published
+  tests: once per New York day, at the first bar from ``entry_start``, go with
+  the last closed bar versus its EMA; flat by ``flat_by``. Decided on closed
+  bars only (no lookahead).
 - All baselines use the desk's deterministic risk rule: SL = ``sl_atr`` x ATR,
   TP = ``tp_atr`` x ATR (``RiskConfig``) — the same rule the entry guard
   applies.
@@ -28,6 +32,7 @@ from __future__ import annotations
 import json
 import random
 import threading
+from datetime import datetime, time
 from typing import Any
 
 import pandas as pd
@@ -36,6 +41,7 @@ from backend.ignite.agent.evaluation import summarize_outcomes
 from backend.ignite.analysis.risk import RiskConfig
 from backend.ignite.market.bars import fetch_bars
 from backend.ignite.services.runtime import Runtime
+from backend.ignite.services.session_clock import NEW_YORK, hhmm
 from backend.ignite.store.db import utc_now
 
 BARS_PER_DAY_M15 = 96
@@ -237,6 +243,55 @@ def random_baseline(
     return {"trades": len(rs), "seed": seed, "r_multiples": rs}
 
 
+def trend_baseline(
+    bars: pd.DataFrame,
+    risk: RiskConfig,
+    point: float,
+    *,
+    entry_start: time,
+    flat_by: time,
+    ema_period: int = 50,
+    atr_period: int = 14,
+    **cost_kwargs: Any,
+) -> dict[str, Any]:
+    """One trade per New York day with the trend, same risk rule, out by flat-by."""
+    rs: list[float] = []
+    if len(bars) <= ema_period:
+        return {"trades": 0, "r_multiples": rs}
+    times = pd.to_datetime(bars["time"])
+    if times.dt.tz is None:
+        times = times.dt.tz_localize("UTC")
+    ny = times.dt.tz_convert(NEW_YORK)
+    close = bars["close"].astype(float)
+    ema = close.ewm(span=ema_period, adjust=False).mean()
+    atr = _atr_series(bars, atr_period)
+    minutes = int(cost_kwargs.get("minutes_per_bar", 15))
+    seen: set = set()
+    open_until = -1
+    for idx in range(ema_period, len(bars)):
+        t = ny.iloc[idx]
+        if t.weekday() >= 5 or t.date() in seen or not (entry_start <= t.time() < flat_by):
+            continue
+        seen.add(t.date())
+        a = float(atr.iloc[idx - 1])
+        if idx <= open_until or a <= 0:
+            continue
+        side = "LONG" if close.iloc[idx - 1] >= ema.iloc[idx - 1] else "SHORT"
+        flat_at = datetime.combine(t.date(), flat_by, NEW_YORK)
+        hold = int((flat_at - t.to_pydatetime()).total_seconds() // (minutes * 60)) - 1
+        if hold < 0:
+            continue
+        result = simulate_trade(
+            bars, idx, side, risk.sl_atr * a, risk.tp_atr * a, point,
+            max_hold_bars=hold, **cost_kwargs,
+        )
+        if result is None:
+            continue
+        open_until = idx + result["bars_held"]
+        rs.append(result["r_multiple"])
+    return {"trades": len(rs), "r_multiples": rs}
+
+
 def baseline_report(
     rt: Runtime,
     symbol: str,
@@ -280,6 +335,11 @@ def baseline_report(
     ]
     kronos = kronos_baseline(bars, forecasts, risk, **cost_kwargs)
     rnd = random_baseline(bars, len(kronos["r_multiples"]), risk, seed=seed, **cost_kwargs)
+    config = rt.config()
+    trend = trend_baseline(
+        bars, risk, entry_start=hhmm(config.entry_start_ny), flat_by=hhmm(config.flat_by_ny),
+        **cost_kwargs,
+    )
 
     report = {
         "symbol": symbol,
@@ -300,6 +360,8 @@ def baseline_report(
         "kronos": _stats(kronos["r_multiples"], risk_usd) | {"forecasts": len(forecasts)},
         "random": _stats(rnd["r_multiples"], risk_usd)
         | {"n_trades": rnd["trades"], "seed": seed},
+        "trend": _stats(trend["r_multiples"], risk_usd)
+        | {"rule": "once a day at entry_start: with close vs EMA50, flat by flat_by"},
         "disclaimer": (
             "Mechanics evidence only (PRD Goal 5): journaled forecasts and "
             "conservative cost assumptions. Not proof of edge; do not promote "
@@ -327,6 +389,7 @@ def baseline_report(
             "agent_sum_r": report["agent"]["sum_r"],
             "kronos_sum_r": report["kronos"]["sum_r"],
             "random_sum_r": report["random"]["sum_r"],
+            "trend_sum_r": report["trend"]["sum_r"],
         }
         rt.store.set_setting(summary_key, json.dumps(cached))
     return report

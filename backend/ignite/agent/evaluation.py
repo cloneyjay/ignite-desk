@@ -246,7 +246,8 @@ def compact_feedback(rt: Runtime, limit: int = 30) -> str:
             f"- Baseline ({symbol}, {str(s.get('created_at'))[:10]}, mechanics only): "
             f"you {_fmt(_num(s.get('agent_sum_r')))}R vs "
             f"follow-Kronos {_fmt(_num(s.get('kronos_sum_r')))}R vs "
-            f"random {_fmt(_num(s.get('random_sum_r')))}R"
+            f"random {_fmt(_num(s.get('random_sum_r')))}R vs "
+            f"trend rule {_fmt(_num(s.get('trend_sum_r')))}R"
         )
     return "\n".join(lines)
 

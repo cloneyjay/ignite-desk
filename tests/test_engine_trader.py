@@ -122,10 +122,16 @@ def test_entry_side_must_match_draft():
 
 
 def test_entry_matching_draft_ok():
-    draft = {"side": "buy", "lots": 0.01, "sl": 1.0, "tp": 2.0}
+    draft = {"side": "buy", "lots": 0.01, "sl": 1.0, "tp": 2.0, "replay_json": "{}"}
     assert _engine(draft)._validate_entry(_decision("LONG", "x")) is None
-    sell_draft = {"side": "sell", "lots": 0.01, "sl": 1.0, "tp": 2.0}
+    sell_draft = {"side": "sell", "lots": 0.01, "sl": 1.0, "tp": 2.0, "replay_json": "{}"}
     assert _engine(sell_draft)._validate_entry(_decision("SHORT", "x")) is None
+
+
+def test_entry_needs_a_plan_replay():
+    draft = {"side": "buy", "lots": 0.01, "sl": 1.0, "tp": 2.0}
+    err = _engine(draft)._validate_entry(_decision("LONG", "x"))
+    assert err and err.startswith("no_plan_replay")
 
 
 def test_entry_lots_must_match_draft():

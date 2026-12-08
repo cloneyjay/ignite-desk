@@ -201,9 +201,10 @@ Results go to `spikes/kronos_latency/results.md`.
 - [x] P2 dashboard MVP (portfolio, watchlist, analysis drawer, execution dialog, history, news)
 - [x] P3 news narrative / agent chat
 - [x] Single LLM decision path, shadow mode for observe/prepare, decision journal, loss-streak breaker
-- [x] P4 evaluation: decisions scored vs outcomes and baselines (no-trade, follow-Kronos, random); promotion/demotion ladder
+- [x] P4 evaluation: decisions scored vs outcomes and baselines (no-trade, follow-Kronos, random, trend rule); promotion/demotion ladder
 - [x] Execution core: one guarded send path, real P/L and R per close
 - [x] Day-trading session guard (New York time, flat before the rollover) and entry floors
-- [ ] MCP capability layer (pending orders, plan replay, setup checks)
+- [x] Plan replay (odds before entry, required for autonomous entries) and setup checks on closed bars
+- [ ] MCP capability layer (pending orders expiring at flat-by, capability import)
 - [ ] Autonomous loop: persistent day plan, self-scheduled wake-ups, operator reports
 - [ ] P5 multi-symbol

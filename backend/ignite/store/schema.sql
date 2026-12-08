@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS drafts (
     worst_case_usd  REAL,
     blocked         INTEGER NOT NULL DEFAULT 0,
     block_reason    TEXT,
-    idempotency_key TEXT NOT NULL UNIQUE
+    idempotency_key TEXT NOT NULL UNIQUE,
+    replay_json     TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_drafts_analysis ON drafts (analysis_id);

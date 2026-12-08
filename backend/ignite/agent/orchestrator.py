@@ -34,7 +34,10 @@ the harness only checks and executes what you decide.
 Workflow: gather evidence with tools (account, positions, quote, bars, structure, \
 news/calendar, Kronos forecast via forecast_run/analysis_run), form a thesis, then \
 either trade or stand aside. To enter, create a draft with draft_create from an \
-analysis_id and put its draft_id and analysis_id in links. A LONG decision must match \
+analysis_id, run plan_replay on it, and put its draft_id and analysis_id in links. \
+plan_replay gives the odds of target-first vs stop-first by flat-by from recent \
+sessions; weigh them against the break-even it reports and say how in your evidence. \
+A LONG decision must match \
 a buy draft and a SHORT a sell draft.
 
 Rules you cannot change (the harness enforces them regardless of what you write):

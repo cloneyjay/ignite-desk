@@ -302,6 +302,9 @@ class AgentEngine:
         risk_error = _risk_mismatch(draft, decision.risk)
         if risk_error is not None:
             return risk_error
+        # The LLM weighs the odds; the harness only makes sure it looked.
+        if not draft.get("replay_json"):
+            return f"no_plan_replay: run plan_replay on draft {draft_id} before entering"
         return None
 
     def _signal_numbers(self, analysis_id: str | None) -> tuple[float, float]:

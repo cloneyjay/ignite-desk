@@ -1,7 +1,7 @@
 """Goal 5 (d) baseline tests: simulation math, baselines, report.
 
-PRD Goal 5: compare results against no-trade, always-follow-Kronos, and
-random baselines with the same risk rules, after spread/slippage/swap.
+PRD Goal 5: compare results against no-trade, always-follow-Kronos,
+random and trend-rule baselines with the same risk rules, after spread/slippage/swap.
 Conservative same-bar convention: SL wins when both levels are touched.
 """
 
@@ -11,7 +11,15 @@ import json
 
 import pandas as pd
 
-from backend.ignite.agent.baselines import baseline_report, kronos_baseline, random_baseline, simulate_trade
+from datetime import time
+
+from backend.ignite.agent.baselines import (
+    baseline_report,
+    kronos_baseline,
+    random_baseline,
+    simulate_trade,
+    trend_baseline,
+)
 from backend.ignite.analysis.risk import RiskConfig
 from backend.ignite.store.db import utc_now
 
@@ -146,6 +154,7 @@ def test_baseline_report_end_to_end(rt):
     assert report["no_trade"]["sum_r"] == 0.0
     assert "win_rate" in report["kronos"]
     assert "seed" in report["random"]
+    assert "sum_r" in report["trend"]
     assert report["assumptions"]["same_bar_rule"] == "SL wins (conservative)"
     assert "Mechanics evidence only" in report["disclaimer"]
 
@@ -154,3 +163,37 @@ def test_baseline_report_end_to_end(rt):
     assert any(e["kind"] == "evaluation.baseline_report" for e in events)
     audits = rt.store.get_audit_log(limit=5)
     assert any(a["action"] == "baseline_report" for a in audits)
+
+
+def _day_bars(prices: list[float]) -> pd.DataFrame:
+    """M15 bars from 08:00 UTC (03:00 New York in winter) on Tue 2026-01-06."""
+    bars = _bars(prices, spread=0.0)
+    bars["time"] = pd.date_range("2026-01-06 08:00", periods=len(prices), freq="15min")
+    return bars
+
+
+def _trend(bars, **kw):
+    return trend_baseline(
+        bars, RiskConfig(), POINT, entry_start=time(3, 0), flat_by=time(16, 30),
+        ema_period=3, atr_period=2, spread_points=0.0, slippage_points=0.0, **kw,
+    )
+
+
+def test_trend_rule_goes_with_the_trend_once_a_day():
+    # Bars before 08:00 UTC set the trend; the rule enters at 08:00 UTC only.
+    rising = [100.0 + i for i in range(10)]
+    bars = _day_bars(rising)
+    bars["time"] = pd.date_range("2026-01-06 06:00", periods=10, freq="15min")
+    out = _trend(bars)
+    assert out["trades"] == 1
+    assert out["r_multiples"][0] > 0  # long in a rising market
+
+
+def test_trend_rule_is_flat_by_flat_by():
+    # 08:00 UTC to 21:30 UTC flat-by (16:30 New York) is 54 bars: holding ends at bar 53.
+    bars = _day_bars([100.0] * 80)
+    bars["time"] = pd.date_range("2026-01-06 07:00", periods=80, freq="15min")
+    bars.loc[58, "high"] = 200.0  # 21:30 UTC bar: only reachable if held past flat-by
+    out = _trend(bars)
+    assert out["trades"] == 1
+    assert out["r_multiples"][0] == 0.0  # flat market, timed out at flat-by

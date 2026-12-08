@@ -110,7 +110,8 @@ These are the rules an agent must not break while "improving" the code. If a tas
 
 **Success criteria:**
 - Journaled decisions are linked to their outcomes (R multiple, MAE/MFE), including no-trades with hypothetical outcomes.
-- Results are compared against baselines: no-trade, always-follow-Kronos with the same risk rules, and random with the same risk rules, after spread/slippage/swap.
+- Results are compared against baselines: no-trade, always-follow-Kronos with the same risk rules, random with the same risk rules, and a simple trend rule (once a day at `entry_start_ny`, with the last close vs its EMA50, flat by `flat_by_ny`), after spread/slippage/swap.
+- Before an autonomous entry the LLM must run `plan_replay` on its draft: 10,000 seeded replays of the rest of the session from same-time-of-day bars of recent sessions, plus the same plan geometry on each past session. The harness only checks a replay exists; weighing the odds is the LLM's job. A replay is a simulation, never evidence of edge.
 - The model version is pinned and logged per decision; a model, prompt or tool change resets evaluation to shadow.
 - Autonomy ladder tied to measured stats: shadow → demo (tiny size) → live (minimum size). Promotion needs thresholds set in advance; auto-demotion on drawdown or loss streak.
 - The LLM receives compact feedback (recent decisions, per-regime/session stats, lessons from closed trades), not raw history.

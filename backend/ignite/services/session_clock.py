@@ -44,7 +44,7 @@ class SessionState:
         }
 
 
-def _hhmm(value: str) -> time:
+def hhmm(value: str) -> time:
     hours, minutes = value.split(":")
     return time(int(hours), int(minutes))
 
@@ -56,9 +56,9 @@ def _minutes_until(ny: datetime, boundary: time) -> int:
 
 def session_state(now_utc: datetime, config: Any) -> SessionState:
     ny = now_utc.astimezone(NEW_YORK)
-    start = _hhmm(config.entry_start_ny)
-    last = _hhmm(config.last_entry_ny)
-    flat = _hhmm(config.flat_by_ny)
+    start = hhmm(config.entry_start_ny)
+    last = hhmm(config.last_entry_ny)
+    flat = hhmm(config.flat_by_ny)
     clock = ny.time()
     weekday = ny.weekday() < 5
 
@@ -88,7 +88,7 @@ def session_state(now_utc: datetime, config: Any) -> SessionState:
 def trading_day_start_utc(now_utc: datetime, config: Any) -> datetime:
     """UTC instant of today's entry_start in New York: the per-day counter reset."""
     ny = now_utc.astimezone(NEW_YORK)
-    start = datetime.combine(ny.date(), _hhmm(config.entry_start_ny), NEW_YORK)
+    start = datetime.combine(ny.date(), hhmm(config.entry_start_ny), NEW_YORK)
     if ny < start:
         start -= timedelta(days=1)
     return start.astimezone(timezone.utc)

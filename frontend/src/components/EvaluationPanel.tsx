@@ -57,9 +57,11 @@ export default function EvaluationPanel() {
   const agentSumR = baseline?.agent?.sum_r ?? 0;
   const kronosSumR = baseline?.kronos?.sum_r ?? 0;
   const randomSumR = baseline?.random?.sum_r ?? 0;
-  const noTradeSumR = baseline?.no_trade?.sum_r ?? 0;
+  const trendSumR = baseline?.trend?.sum_r ?? 0;
 
-  const agentTone = (agentSumR > kronosSumR && agentSumR > randomSumR) ? "long" : agentSumR < 0 ? "short" : "neutral";
+  // Green only when the agent beats every baseline, no-trade (0R) included.
+  const beatsAll = agentSumR > 0 && agentSumR > kronosSumR && agentSumR > randomSumR && agentSumR > trendSumR;
+  const agentTone = beatsAll ? "long" : agentSumR < 0 ? "short" : "neutral";
 
   return (
     <Panel title="Evaluation" subtitle="Goal 5 baseline & promotion">
@@ -77,7 +79,7 @@ export default function EvaluationPanel() {
         <MetricTile label="Agent sum R" value={agentSumR.toFixed(2)} tone={agentTone} />
         <MetricTile label="Kronos sum R" value={kronosSumR.toFixed(2)} tone="neutral" />
         <MetricTile label="Random sum R" value={randomSumR.toFixed(2)} tone="neutral" />
-        <MetricTile label="No-trade sum R" value={noTradeSumR.toFixed(2)} tone="neutral" />
+        <MetricTile label="Trend rule sum R" value={trendSumR.toFixed(2)} tone="neutral" />
       </div>
 
       {baseline?.assumptions && (
